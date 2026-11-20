@@ -1,0 +1,211 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/arnarg/bodi/internal/config"
+	"github.com/arnarg/bodi/internal/llm"
+	"github.com/arnarg/bodi/internal/llm/fake"
+)
+
+const testConfig = `
+data_dir: %s
+listen_addr: 127.0.0.1:0
+timezone: Atlantic/Reykjavik
+household:
+  members:
+    - {name: Arnar, role: adult}
+    - {name: Leo, role: child, birthdate: 2022-03-01, allergies: [peanut]}
+llm:
+  model: default-model
+profiles:
+  - name: meals
+    conversations: ["group:matur"]
+    prompt: You are the MEALS profile.
+    model: meal-model
+    tools: ["meals.*", "people.list"]
+  - name: assistant
+    conversations: ["dm:*"]
+    prompt: You are the ASSISTANT profile.
+    tools: ["notes.*", "people.whoami"]
+modules:
+  meals: {diet: vegetarian}
+  notes:
+`
+
+// script is a fake model that behaves differently per profile and records
+// what it was offered.
+func script() *fake.Model {
+	m := &fake.Model{}
+	m.Func = func(model string, msgs []llm.Message, tools []llm.ToolSchema) (*llm.Response, error) {
+		sys := msgs[0].Content
+		last := msgs[len(msgs)-1]
+		if last.Role == llm.RoleTool {
+			who := "assistant"
+			if strings.Contains(sys, "MEALS") {
+				who = "meals"
+			}
+			return &llm.Response{Content: who + ": " + last.Content}, nil
+		}
+		var text string // the newest message from a person
+		for i := len(msgs) - 1; i > 0; i-- {
+			if msgs[i].Role == llm.RoleUser {
+				text = msgs[i].Content
+				break
+			}
+		}
+		switch {
+		case strings.Contains(sys, "MEALS") && strings.Contains(text, "dal"):
+			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "1", Name: "meals__search_recipes", Arguments: `{"query":"dal"}`}}}, nil
+		case strings.Contains(text, "remember"):
+			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "2", Name: "notes__remember", Arguments: `{"text":"likes tea"}`}}}, nil
+		case strings.Contains(text, "vegan"):
+			// A prompt-injected or confused model reaching for a tool the
+			// assistant profile doesn't have.
+			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "3", Name: "meals__set_diet", Arguments: `{"diet":"vegan"}`}}}, nil
+		}
+		return &llm.Response{Content: "ok"}, nil
+	}
+	return m
+}
+
+func TestEndToEndConsole(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bodi.yaml")
+	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf(testConfig, dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BODI_NORISH_API_KEY", "")
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := strings.Join([]string{
+		"hello everyone",         // group, not addressed: logged, no reply
+		"@bodi any dal recipes?", // meals profile, uses its tool
+		"@bodi ping",
+		"/dm",
+		"please remember I like tea", // assistant profile, person-scoped note
+		"make the household vegan",   // assistant can't reach meals.set_diet
+		"/as Stranger",
+		"hi", // not a household member
+		"hi again",
+	}, "\n") + "\n"
+	var out bytes.Buffer
+	model := script()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a, err := New(context.Background(), cfg, Options{Term: IO{In: strings.NewReader(in), Out: &out}, LLM: model}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"meals: no recipes match", // tagged [matur] or not, depending on timing
+		"pong 🏓",
+		"bodi → Arnar: assistant: saved note 1",
+		`bodi → Arnar: assistant: error: there is no tool named "meals__set_diet"`,
+		"bodi → Stranger: Hi! I only talk to members of my household.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q\n---\n%s", want, got)
+		}
+	}
+	if n := strings.Count(got, "I only talk to members"); n != 1 {
+		t.Errorf("stranger refused %d times, want once", n)
+	}
+
+	// Each profile saw only its own tools and its own model.
+	offered := map[string][]string{}
+	for _, c := range model.Calls {
+		for _, tl := range c.Tools {
+			offered[c.Model] = append(offered[c.Model], tl.Name)
+		}
+	}
+	if g := strings.Join(dedup(offered["meal-model"]), ","); g != "meals__get_recipe,meals__search_recipes,meals__set_diet,meals__status,people__list" {
+		t.Errorf("meals profile offered %s", g)
+	}
+	if g := strings.Join(dedup(offered["default-model"]), ","); g != "notes__forget,notes__list,notes__remember,people__whoami" {
+		t.Errorf("assistant profile offered %s", g)
+	}
+
+	ctx := context.Background()
+	var diet string
+	if _, err := a.Store.Setting(ctx, "meals.diet", &diet); err != nil || diet != "vegetarian" {
+		t.Errorf("diet = %q, %v: the assistant must not be able to change it", diet, err)
+	}
+	var notes int
+	if err := a.DB.QueryRow(`SELECT COUNT(*) FROM notes n JOIN persons p ON p.id = n.person_id WHERE p.name = 'Arnar' AND n.profile = 'assistant'`).Scan(&notes); err != nil || notes != 1 {
+		t.Errorf("notes for Arnar = %d, %v", notes, err)
+	}
+	// The stranger's DM is not logged; the unaddressed group message is.
+	var strangers, group int
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM messages WHERE conversation_id = 'direct:Stranger'`).Scan(&strangers)
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM messages WHERE conversation_id = 'group:matur' AND body = 'hello everyone' AND profile = 'meals'`).Scan(&group)
+	if strangers != 0 || group != 1 {
+		t.Errorf("logged stranger=%d group=%d", strangers, group)
+	}
+	var runs int
+	_ = a.DB.QueryRow(`SELECT COUNT(*) FROM agent_runs WHERE kind = 'chat' AND outcome = 'ok'`).Scan(&runs)
+	if runs != 3 {
+		t.Errorf("agent runs = %d, want 3", runs)
+	}
+
+	// The meals profile's system prompt carries core and module context.
+	var mealSys string
+	for _, c := range model.Calls {
+		if c.Model == "meal-model" {
+			mealSys = c.Messages[0].Content
+		}
+	}
+	for _, want := range []string{"You are the MEALS profile.", `group chat "matur"`, "Leo (child, 4); allergic to peanut", "## meals", "household diet is vegetarian"} {
+		if !strings.Contains(mealSys, want) {
+			t.Errorf("meals system prompt missing %q:\n%s", want, mealSys)
+		}
+	}
+	if !strings.Contains(a.Tools(), "✎ meals.set_diet") {
+		t.Errorf("tools listing:\n%s", a.Tools())
+	}
+}
+
+func TestUnknownToolPatternFailsStartup(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bodi.yaml")
+	bad := strings.Replace(fmt.Sprintf(testConfig, dir), `"notes.*"`, `"note.*"`, 1)
+	if err := os.WriteFile(cfgPath, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil || !strings.Contains(err.Error(), `profile assistant: tool pattern "note.*" matches no tool`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func dedup(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

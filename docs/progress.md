@@ -1,0 +1,34 @@
+# Progress
+
+## 2026-11-20: core and first modules ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| Repo, Go module `github.com/arnarg/bodi`, flake, gomod2nix, NixOS module | ✅ | `nix build .#bodi` works; module evaluated in a throwaway system; binary loads the generated config |
+| Core store and migrations (persons, settings, messages, agent runs, sync state) | ✅ | goose version table per migration set |
+| Config: profiles, selectors, module sections, validation | ✅ | |
+| `chat/signalcli`: supervised `signal-cli jsonRpc` over stdio | ✅ | Tested against a fake signal-cli (the test binary). The real signal-cli 0.14.9 was checked for argv/flags, `version`, out-of-order responses, and the restart loop on an unregistered account. **Not yet run against a registered number.** |
+| `chat/console`: several groups, DMs, speakers | ✅ | |
+| Profile routing, reply policies, stranger handling | ✅ | |
+| Per-conversation workers, batching, history bounded by log id | ✅ | |
+| Agent loop with allowlisted toolsets | ✅ | Not yet run against a real model (needs a key). The OpenAI adapter is mealer's, unchanged. |
+| Scheduler | ✅ | |
+| `people`, `notes` modules | ✅ | |
+| `meals` module: mealer's norish client, mirror, labelling; tools; safety verdict; sync job | ✅ | Live norish not yet verified from bodi (mealer's own check was never run against it either) |
+| `bodi check`, `tools`, `job`, `signal-cli` commands | ✅ | |
+| Docs | ✅ | |
+
+## Next
+
+1. **Go live on Signal.** Register the bot number, set the PIN, add the
+   bot to the family group, and bind it. Confirm mentions, quotes and
+   reactions against real envelopes.
+2. **Talk to a real model** in console mode with a key. Tune
+   `prompts/*.md` and the core context.
+3. **Meals planner, phase 1 of the spec:** slot templates, weekly plan
+   proposal, commit to norish, groceries. These become new `meals.*` tools
+   and jobs, with the weekly message sent through `Poster`.
+4. Transport additions as features need them: polls, attachments
+   (`getAttachment`), read receipts.
+5. Retention for `messages` and `agent_runs`.
+6. Retire the standalone `mealer` repo once the meals module covers it.

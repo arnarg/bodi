@@ -1,0 +1,366 @@
+// Package store is core persistence: persons, household settings, the
+// message log, agent runs and key/value state. Modules keep their own
+// tables and stores (internal/modules/*/), but may use this one for the
+// shared parts.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/arnarg/bodi/internal/config"
+	"github.com/arnarg/bodi/internal/domain"
+	"github.com/arnarg/bodi/internal/store/queries"
+)
+
+// Store wraps the database.
+type Store struct {
+	db  *sql.DB
+	q   *queries.Queries
+	now func() time.Time
+}
+
+// New wraps an open, migrated database.
+func New(db *sql.DB) *Store {
+	return &Store{db: db, q: queries.New(db), now: time.Now}
+}
+
+// DB is the underlying database (modules open their own query sets on it).
+func (s *Store) DB() *sql.DB { return s.db }
+
+// SetClock replaces the clock (tests).
+func (s *Store) SetClock(now func() time.Time) { s.now = now }
+
+// TS formats the current time the way every table stores it.
+func (s *Store) TS() string { return s.now().UTC().Format(time.RFC3339) }
+
+func (s *Store) tx(ctx context.Context, fn func(q *queries.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---- sync_state -----------------------------------------------------------
+
+// SyncState returns the value for key, or "" if unset.
+func (s *Store) SyncState(ctx context.Context, key string) (string, error) {
+	v, err := s.q.GetSyncState(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+// SetSyncState stores value under key.
+func (s *Store) SetSyncState(ctx context.Context, key, value string) error {
+	return s.q.SetSyncState(ctx, queries.SetSyncStateParams{Key: key, Value: value, UpdatedAt: s.TS()})
+}
+
+// ---- household settings ----------------------------------------------------
+
+// Setting decodes the JSON setting under key into out; false if unset.
+func (s *Store) Setting(ctx context.Context, key string, out any) (bool, error) {
+	row, err := s.q.GetSetting(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(row.ValueJson), out)
+}
+
+// SetSetting stores v as JSON under key.
+func (s *Store) SetSetting(ctx context.Context, key string, v any, by string) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return s.q.SetSetting(ctx, queries.SetSettingParams{Key: key, ValueJson: string(b), UpdatedBy: by, UpdatedAt: s.TS()})
+}
+
+// SeedSetting stores v under key only if the key is unset, so values
+// changed later (from chat) survive restarts.
+func (s *Store) SeedSetting(ctx context.Context, key string, v any, by string) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return s.q.InsertSettingIfMissing(ctx, queries.InsertSettingIfMissingParams{Key: key, ValueJson: string(b), UpdatedBy: by, UpdatedAt: s.TS()})
+}
+
+// ---- persons --------------------------------------------------------------
+
+// SeedHousehold upserts configured members by name. Member fields set in
+// config win over the database.
+func (s *Store) SeedHousehold(ctx context.Context, h config.Household) error {
+	return s.tx(ctx, func(q *queries.Queries) error {
+		for _, m := range h.Members {
+			allergies := make([]domain.Allergen, 0, len(m.Allergies))
+			for _, a := range m.Allergies {
+				al, _ := domain.ParseAllergen(a) // validated by config.Load
+				if !slices.Contains(allergies, al) {
+					allergies = append(allergies, al)
+				}
+			}
+			aj, _ := json.Marshal(allergies)
+			var dietOverride *string
+			if m.Diet != "" {
+				d := strings.ToLower(m.Diet)
+				dietOverride = &d
+			}
+			existing, err := q.GetPersonByName(ctx, m.Name)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				_, err = q.InsertPerson(ctx, queries.InsertPersonParams{
+					Name: m.Name, Role: m.Role, Birthdate: nonEmpty(m.Birthdate), ChatID: nonEmpty(m.ChatID),
+					NorishUserID: nonEmpty(m.NorishID), NotesText: m.Notes, AllergiesJson: string(aj),
+					DietOverride: dietOverride, Source: "config", CreatedAt: s.TS(), UpdatedAt: s.TS(),
+				})
+			case err == nil:
+				err = q.UpdatePersonFromConfig(ctx, queries.UpdatePersonFromConfigParams{
+					Role: m.Role, Birthdate: nonEmpty(m.Birthdate), ChatID: nonEmpty(m.ChatID),
+					NorishUserID: nonEmpty(m.NorishID), NotesText: m.Notes, AllergiesJson: string(aj),
+					DietOverride: dietOverride, UpdatedAt: s.TS(), ID: existing.ID,
+				})
+			}
+			if err != nil {
+				return fmt.Errorf("seed member %s: %w", m.Name, err)
+			}
+		}
+		return nil
+	})
+}
+
+// Persons lists all household members.
+func (s *Store) Persons(ctx context.Context) ([]domain.Person, error) {
+	rows, err := s.q.ListPersons(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Person, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toPerson(r))
+	}
+	return out, nil
+}
+
+// PersonByChatID returns the member with the transport identity, or
+// (zero, false) if none matches.
+func (s *Store) PersonByChatID(ctx context.Context, chatID string) (domain.Person, bool, error) {
+	return one(s.q.GetPersonByChatID(ctx, &chatID))
+}
+
+// PersonByName returns the member with the name (case-insensitive).
+func (s *Store) PersonByName(ctx context.Context, name string) (domain.Person, bool, error) {
+	return one(s.q.GetPersonByName(ctx, name))
+}
+
+func one(r queries.Person, err error) (domain.Person, bool, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Person{}, false, nil
+	}
+	if err != nil {
+		return domain.Person{}, false, err
+	}
+	return toPerson(r), true, nil
+}
+
+func toPerson(r queries.Person) domain.Person {
+	p := domain.Person{
+		ID: r.ID, Name: r.Name, Role: domain.Role(r.Role), Notes: r.NotesText,
+		ChatID: deref(r.ChatID), NorishUserID: deref(r.NorishUserID),
+	}
+	if r.Birthdate != nil {
+		if t, err := time.Parse(time.DateOnly, *r.Birthdate); err == nil {
+			p.Birthdate = &t
+		}
+	}
+	_ = json.Unmarshal([]byte(r.AllergiesJson), &p.Allergies)
+	if r.DietOverride != nil {
+		p.DietOverride, _ = domain.ParseDietLabel(*r.DietOverride)
+	}
+	return p
+}
+
+// ---- messages -------------------------------------------------------------
+
+// MessageRecord is one row of the conversation log.
+type MessageRecord struct {
+	Transport            string
+	ConversationID       string
+	AuthorID             string
+	AuthorName           string
+	SentTS               int64
+	Outgoing             bool
+	PersonID             *int64
+	Kind                 string // text | reaction | attachment
+	Body                 string
+	ReplyToAuthor        string
+	ReplyToTS            int64
+	ReactionEmoji        string
+	ReactionTargetAuthor string
+	ReactionTargetTS     int64
+	ReactionRemoved      bool
+	Attachments          any // JSON-encoded as-is
+	MentionsBot          bool
+	Profile              string
+}
+
+// RecordMessage appends to the conversation log and returns the row id.
+// fresh is false when the message was already recorded (a redelivery).
+func (s *Store) RecordMessage(ctx context.Context, m MessageRecord) (id int64, fresh bool, err error) {
+	att := "[]"
+	if m.Attachments != nil {
+		b, err := json.Marshal(m.Attachments)
+		if err != nil {
+			return 0, false, err
+		}
+		att = string(b)
+	}
+	dir := "in"
+	if m.Outgoing {
+		dir = "out"
+	}
+	id, err = s.q.InsertMessage(ctx, queries.InsertMessageParams{
+		Transport: m.Transport, ConversationID: m.ConversationID, AuthorID: m.AuthorID, SentTs: m.SentTS,
+		Direction: dir, PersonID: m.PersonID, AuthorName: m.AuthorName, Kind: m.Kind, Body: m.Body,
+		ReplyToAuthor: nonEmpty(m.ReplyToAuthor), ReplyToTs: nonZero(m.ReplyToTS),
+		ReactionEmoji: nonEmpty(m.ReactionEmoji), ReactionTargetAuthor: nonEmpty(m.ReactionTargetAuthor),
+		ReactionTargetTs: nonZero(m.ReactionTargetTS), ReactionRemoved: b2i(m.ReactionRemoved),
+		AttachmentsJson: att, MentionsBot: b2i(m.MentionsBot), Profile: m.Profile, CreatedAt: s.TS(),
+	})
+	if errors.Is(err, sql.ErrNoRows) { // ON CONFLICT DO NOTHING returns no row
+		return 0, false, nil
+	}
+	return id, err == nil, err
+}
+
+// LoggedMessage is a message read back from the log.
+type LoggedMessage struct {
+	ID          int64
+	AuthorID    string
+	AuthorName  string
+	SentTS      int64
+	Outgoing    bool
+	Kind        string
+	Body        string
+	ReplyToTS   int64
+	ReplyToAuth string
+	Reaction    string
+	TargetTS    int64
+	TargetAuth  string
+	Removed     bool
+}
+
+// RecentMessages returns up to limit of the newest messages in a
+// conversation, oldest first (log order). Incoming messages are bounded by
+// maxID so a run sees the conversation up to the messages it is
+// answering, not ones still queued for the next run; the bot's own
+// messages are always included.
+func (s *Store) RecentMessages(ctx context.Context, transport, conversationID string, maxID int64, limit int) ([]LoggedMessage, error) {
+	rows, err := s.q.RecentMessages(ctx, queries.RecentMessagesParams{Transport: transport, ConversationID: conversationID, MaxID: maxID, Limit: int64(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LoggedMessage, len(rows))
+	for i, r := range rows {
+		out[len(rows)-1-i] = toLogged(r)
+	}
+	return out, nil
+}
+
+// MessageByRef finds a logged message by its transport reference.
+func (s *Store) MessageByRef(ctx context.Context, transport, conversationID, authorID string, ts int64) (LoggedMessage, bool, error) {
+	r, err := s.q.GetMessageByRef(ctx, queries.GetMessageByRefParams{Transport: transport, ConversationID: conversationID, AuthorID: authorID, SentTs: ts})
+	if errors.Is(err, sql.ErrNoRows) {
+		return LoggedMessage{}, false, nil
+	}
+	if err != nil {
+		return LoggedMessage{}, false, err
+	}
+	return toLogged(r), true, nil
+}
+
+func toLogged(r queries.Message) LoggedMessage {
+	return LoggedMessage{
+		ID: r.ID, AuthorID: r.AuthorID, AuthorName: r.AuthorName, SentTS: r.SentTs, Outgoing: r.Direction == "out",
+		Kind: r.Kind, Body: r.Body, ReplyToTS: derefI(r.ReplyToTs), ReplyToAuth: deref(r.ReplyToAuthor),
+		Reaction: deref(r.ReactionEmoji), TargetTS: derefI(r.ReactionTargetTs), TargetAuth: deref(r.ReactionTargetAuthor),
+		Removed: r.ReactionRemoved != 0,
+	}
+}
+
+// ---- agent_runs -----------------------------------------------------------
+
+// AgentRun is one recorded model run.
+type AgentRun struct {
+	Kind, Profile, ConversationID, Trigger, Model, InputSummary string
+	Transcript                                                  any
+	TokensIn, TokensOut                                         int
+	Duration                                                    time.Duration
+	Err                                                         error
+}
+
+// RecordAgentRun stores a run; transcript is JSON-encoded.
+func (s *Store) RecordAgentRun(ctx context.Context, r AgentRun) (int64, error) {
+	tj, _ := json.Marshal(r.Transcript)
+	outcome, errText := "ok", ""
+	if r.Err != nil {
+		outcome, errText = "error", r.Err.Error()
+	}
+	return s.q.InsertAgentRun(ctx, queries.InsertAgentRunParams{
+		Kind: r.Kind, Profile: r.Profile, ConversationID: r.ConversationID, Trigger: r.Trigger, Model: r.Model,
+		InputSummary: r.InputSummary, TranscriptJson: string(tj), TokensIn: int64(r.TokensIn), TokensOut: int64(r.TokensOut),
+		DurationMs: r.Duration.Milliseconds(), Outcome: outcome, Error: errText, CreatedAt: s.TS(),
+	})
+}
+
+// ---- helpers --------------------------------------------------------------
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func nonZero(n int64) *int64 {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func derefI(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}

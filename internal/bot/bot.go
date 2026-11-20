@@ -1,0 +1,407 @@
+// Package bot is the conversation entry point (docs/design.md §5): it
+// resolves who is talking, routes the conversation to a profile, logs the
+// message, and hands it to that conversation's worker, which decides
+// whether to answer and runs the agent.
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/arnarg/bodi/internal/agent"
+	"github.com/arnarg/bodi/internal/chat"
+	"github.com/arnarg/bodi/internal/config"
+	"github.com/arnarg/bodi/internal/domain"
+	"github.com/arnarg/bodi/internal/module"
+	"github.com/arnarg/bodi/internal/profile"
+	"github.com/arnarg/bodi/internal/store"
+)
+
+// NoReply is what a profile with reply policy "auto" answers to stay silent.
+const NoReply = "NO_REPLY"
+
+// Bot handles incoming messages.
+type Bot struct {
+	Transport chat.Transport
+	Store     *store.Store
+	Router    *profile.Router
+	Runner    *agent.Runner
+	// Prompters maps module name → prompt contributor.
+	Prompters map[string]module.Prompter
+	BotName   string
+	Location  *time.Location
+	Log       *slog.Logger
+	Now       func() time.Time
+
+	mu        sync.Mutex
+	ctx       context.Context
+	workers   map[string]*worker
+	wg        sync.WaitGroup
+	unrouted  map[string]bool // conversations already logged as unrouted
+	strangers map[string]bool // strangers already told we don't talk to them
+}
+
+type item struct {
+	msg    chat.Message
+	logID  int64 // row id in the message log
+	person domain.Person
+	known  bool
+}
+
+type worker struct {
+	conv    chat.Conversation
+	profile *profile.Profile
+	queue   chan item
+}
+
+// Serve receives messages until the transport stops, then lets every
+// worker finish what it has queued.
+func (b *Bot) Serve(ctx context.Context) error {
+	b.mu.Lock()
+	b.ctx = ctx
+	b.mu.Unlock()
+	err := b.Transport.Receive(ctx, b.Handle)
+	b.mu.Lock()
+	for _, w := range b.workers {
+		close(w.queue)
+	}
+	b.workers = nil
+	b.mu.Unlock()
+	b.wg.Wait()
+	return err
+}
+
+// Handle implements chat.Handler: resolve, route, log, enqueue.
+func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
+	person, known, err := b.resolve(ctx, m.Sender)
+	if err != nil {
+		return err
+	}
+	var pp *domain.Person
+	if known {
+		pp = &person
+	}
+	p := b.Router.Route(m.Conversation, pp)
+	if p == nil {
+		b.noteUnrouted(m)
+		return nil // not bound to a profile: not logged, never answered
+	}
+	if !known && !p.Strangers {
+		b.log().Info("message from unknown sender", "id", m.Sender.ID, "number", m.Sender.Number, "name", m.Sender.Name,
+			"conversation", m.Conversation.ID, "profile", p.Name)
+		if m.Conversation.Direct {
+			return b.refuseStranger(ctx, m)
+		}
+		// Unknown group members are logged as context but never answered.
+	}
+	var pid *int64
+	if known {
+		pid = &person.ID
+	}
+	// Persist even if we're shutting down: signal-cli has already
+	// acknowledged the message to the server.
+	logID, fresh, err := b.Store.RecordMessage(context.WithoutCancel(ctx), toRecord(b.Transport.Name(), m, pid, p.Name, displayName(m.Sender, person, known)))
+	if err != nil {
+		return fmt.Errorf("record message: %w", err)
+	}
+	if !fresh || (!known && !p.Strangers) {
+		return nil
+	}
+	if m.Reaction != nil || (m.Text == "" && len(m.Attachments) == 0) {
+		return nil // reactions are context for later runs, not triggers
+	}
+	b.enqueue(m.Conversation, p, item{msg: m, logID: logID, person: person, known: known})
+	return nil
+}
+
+func (b *Bot) enqueue(conv chat.Conversation, p *profile.Profile, it item) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.workers == nil {
+		b.workers = map[string]*worker{}
+	}
+	w, ok := b.workers[conv.ID]
+	if !ok {
+		w = &worker{conv: conv, profile: p, queue: make(chan item, 64)}
+		b.workers[conv.ID] = w
+		b.wg.Add(1)
+		ctx := b.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		go b.work(ctx, w)
+	}
+	select {
+	case w.queue <- it:
+	default:
+		b.log().Warn("conversation queue full; dropping trigger (the message is still logged)", "conversation", conv.ID)
+	}
+}
+
+// work processes one conversation's messages in order. Messages that
+// arrive while a run is in progress are handled together in the next one.
+func (b *Bot) work(ctx context.Context, w *worker) {
+	defer b.wg.Done()
+	for it := range w.queue {
+		batch := []item{it}
+	drain:
+		for {
+			select {
+			case more, ok := <-w.queue:
+				if !ok {
+					break drain
+				}
+				batch = append(batch, more)
+			default:
+				break drain
+			}
+		}
+		b.safeProcess(ctx, w, batch)
+	}
+}
+
+func (b *Bot) safeProcess(ctx context.Context, w *worker, batch []item) {
+	defer func() {
+		if p := recover(); p != nil {
+			b.log().Error("bot: panic while handling a conversation", "conversation", w.conv.ID, "panic", p, "stack", string(debug.Stack()))
+		}
+	}()
+	if err := b.process(ctx, w, batch); err != nil && ctx.Err() == nil {
+		b.log().Error("bot: handling failed", "conversation", w.conv.ID, "profile", w.profile.Name, "err", err)
+	}
+}
+
+func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
+	p := w.profile
+	trigger := -1
+	for i, it := range batch {
+		if it.msg.Addressed || p.Reply == config.ReplyAlways || p.Reply == config.ReplyAuto {
+			trigger = i
+		}
+	}
+	if trigger < 0 {
+		return nil
+	}
+	tm := batch[trigger]
+	conv := tm.msg.Conversation
+	var replyTo *chat.MessageRef
+	if !conv.Direct && trigger < len(batch)-1 || !conv.Direct && len(w.queue) > 0 {
+		replyTo = &tm.msg.Ref // the group has moved on: quote what we're answering
+	}
+
+	if isPing(tm.msg.Text, b.botName()) {
+		return b.send(ctx, p, conv, "pong 🏓", replyTo)
+	}
+
+	_ = b.Transport.Typing(ctx, conv, true)
+	defer func() { _ = b.Transport.Typing(context.WithoutCancel(ctx), conv, false) }()
+
+	env := agent.Env{Profile: p.Name, Conversation: conv, Person: tm.person, Now: b.now(), Location: b.loc()}
+	system, err := b.systemPrompt(ctx, p, env)
+	if err != nil {
+		return err
+	}
+	history, err := b.history(ctx, p, conv, batch[len(batch)-1].logID)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	res, runErr := b.Runner.Run(ctx, agent.Request{
+		Model: p.Model, System: system, History: history, Tools: p.Tools, Env: env, MaxSteps: p.MaxSteps,
+	})
+	if _, err := b.Store.RecordAgentRun(context.WithoutCancel(ctx), store.AgentRun{
+		Kind: "chat", Profile: p.Name, ConversationID: conv.ID, Trigger: fmt.Sprintf("%s@%d", tm.msg.Ref.AuthorID, tm.msg.Ref.Timestamp),
+		Model: p.Model, InputSummary: truncate(tm.msg.Text, 200), Transcript: res.Transcript,
+		TokensIn: res.Usage.TokensIn, TokensOut: res.Usage.TokensOut, Duration: time.Since(start), Err: runErr,
+	}); err != nil {
+		b.log().Error("record agent run", "err", err)
+	}
+	if runErr != nil {
+		if ctx.Err() != nil {
+			return runErr
+		}
+		msg := "Sorry, something went wrong on my side. Try again in a bit?"
+		if errors.Is(runErr, agent.ErrNoModel) {
+			msg = "I don't have a language model configured yet, so all I can do is answer \"ping\"."
+		}
+		if err := b.send(ctx, p, conv, msg, replyTo); err != nil {
+			return errors.Join(runErr, err)
+		}
+		if errors.Is(runErr, agent.ErrNoModel) {
+			return nil // expected without a key; logged once at startup
+		}
+		return runErr
+	}
+	reply := strings.TrimSpace(res.Reply)
+	if reply == "" || reply == NoReply {
+		return nil
+	}
+	return b.send(ctx, p, conv, reply, replyTo)
+}
+
+func (b *Bot) send(ctx context.Context, p *profile.Profile, conv chat.Conversation, text string, replyTo *chat.MessageRef) error {
+	ref, err := b.Transport.Send(ctx, chat.Outgoing{Conversation: conv, Text: text, ReplyTo: replyTo})
+	if err != nil {
+		return fmt.Errorf("send: %w", err)
+	}
+	self := b.Transport.Self()
+	_, _, err = b.Store.RecordMessage(context.WithoutCancel(ctx), store.MessageRecord{
+		Transport: b.Transport.Name(), ConversationID: conv.ID, AuthorID: firstNonEmpty(ref.AuthorID, self.ID, b.botName()),
+		AuthorName: b.botName(), SentTS: ref.Timestamp, Outgoing: true, Kind: "text", Body: text, Profile: p.Name,
+	})
+	return err
+}
+
+// Post sends text to every group bound to a profile that uses module.
+// Direct chats are never posted to unprompted.
+func (b *Bot) Post(ctx context.Context, moduleName, text string) error {
+	var errs []error
+	sent := 0
+	for _, p := range b.Router.UsingModule(moduleName) {
+		for _, g := range p.Groups {
+			if err := b.send(ctx, p, chat.GroupConversation(g), text, nil); err != nil {
+				errs = append(errs, err)
+			}
+			sent++
+		}
+	}
+	if sent == 0 && len(errs) == 0 {
+		return fmt.Errorf("module %s is not used by any profile bound to a group", moduleName)
+	}
+	return errors.Join(errs...)
+}
+
+func (b *Bot) refuseStranger(ctx context.Context, m chat.Message) error {
+	b.mu.Lock()
+	if b.strangers == nil {
+		b.strangers = map[string]bool{}
+	}
+	told := b.strangers[m.Sender.ID]
+	b.strangers[m.Sender.ID] = true
+	b.mu.Unlock()
+	if told {
+		return nil
+	}
+	_, err := b.Transport.Send(ctx, chat.Outgoing{Conversation: m.Conversation,
+		Text: "Hi! I only talk to members of my household. Ask someone at home to add you."})
+	return err
+}
+
+func (b *Bot) noteUnrouted(m chat.Message) {
+	b.mu.Lock()
+	if b.unrouted == nil {
+		b.unrouted = map[string]bool{}
+	}
+	seen := b.unrouted[m.Conversation.ID]
+	b.unrouted[m.Conversation.ID] = true
+	b.mu.Unlock()
+	if !seen {
+		// Logged once so new group ids can be found and bound in config.
+		b.log().Info("ignoring conversation not bound to any profile", "conversation", m.Conversation.ID,
+			"title", m.Conversation.Title, "from", m.Sender.Name)
+	}
+}
+
+func (b *Bot) resolve(ctx context.Context, s chat.Sender) (domain.Person, bool, error) {
+	for _, id := range []string{s.ID, s.Number} {
+		if id == "" {
+			continue
+		}
+		p, ok, err := b.Store.PersonByChatID(ctx, id)
+		if err != nil || ok {
+			return p, ok, err
+		}
+	}
+	if s.NameIsIdentity && s.Name != "" {
+		return b.Store.PersonByName(ctx, s.Name)
+	}
+	return domain.Person{}, false, nil
+}
+
+func isPing(text, botName string) bool {
+	t := strings.ToLower(strings.TrimSpace(text))
+	t = strings.TrimSpace(strings.TrimPrefix(t, "@"+strings.ToLower(botName)))
+	return strings.Trim(t, " !?.") == "ping"
+}
+
+func toRecord(transport string, m chat.Message, pid *int64, profileName, author string) store.MessageRecord {
+	r := store.MessageRecord{
+		Transport: transport, ConversationID: m.Conversation.ID, AuthorID: m.Ref.AuthorID, AuthorName: author,
+		SentTS: m.Ref.Timestamp, PersonID: pid, Kind: "text", Body: m.Text, MentionsBot: m.Addressed, Profile: profileName,
+	}
+	if r.AuthorID == "" {
+		r.AuthorID = m.Sender.ID
+	}
+	if m.ReplyTo != nil {
+		r.ReplyToAuthor, r.ReplyToTS = m.ReplyTo.AuthorID, m.ReplyTo.Timestamp
+	}
+	if m.Reaction != nil {
+		r.Kind = "reaction"
+		r.ReactionEmoji, r.ReactionRemoved = m.Reaction.Emoji, m.Reaction.Removed
+		r.ReactionTargetAuthor, r.ReactionTargetTS = m.Reaction.Target.AuthorID, m.Reaction.Target.Timestamp
+	} else if m.Text == "" && len(m.Attachments) > 0 {
+		r.Kind = "attachment"
+	}
+	if len(m.Attachments) > 0 {
+		r.Attachments = m.Attachments
+	}
+	return r
+}
+
+func displayName(s chat.Sender, p domain.Person, known bool) string {
+	if known {
+		return p.Name
+	}
+	return firstNonEmpty(s.Name, s.Number, "someone")
+}
+
+func (b *Bot) botName() string {
+	if b.BotName != "" {
+		return b.BotName
+	}
+	return "bodi"
+}
+
+func (b *Bot) now() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
+}
+
+func (b *Bot) loc() *time.Location {
+	if b.Location != nil {
+		return b.Location
+	}
+	return time.Local
+}
+
+func (b *Bot) log() *slog.Logger {
+	if b.Log != nil {
+		return b.Log
+	}
+	return slog.Default()
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

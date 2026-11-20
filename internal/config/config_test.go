@@ -1,0 +1,89 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, body string) (*Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "bodi.yaml")
+	if err := os.WriteFile(p, []byte("data_dir: "+dir+"\n"+body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assistant.md"), []byte("You help Arnar."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p)
+}
+
+func TestLoadProfiles(t *testing.T) {
+	cfg, err := load(t, `
+household:
+  members: [{name: Arnar}, {name: Leo, role: child}]
+profiles:
+  - name: meals
+    conversations: ["group:R1JPVVA=", "group:other"]
+    tools: ["meals.*"]
+  - name: arnar
+    conversations: ["dm:arnar"]
+    prompt_file: assistant.md
+  - name: assistant
+    conversations: ["dm:*"]
+modules:
+  meals: {diet: vegan}
+  notes:
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.GroupIDs(), ","); got != "R1JPVVA=,other" {
+		t.Errorf("groups = %s", got)
+	}
+	if cfg.Profiles[1].Prompt != "You help Arnar." || cfg.Profiles[0].History != 40 || cfg.Profiles[0].MaxSteps != 8 {
+		t.Errorf("profiles = %+v", cfg.Profiles)
+	}
+	if _, ok := cfg.Modules["notes"]; !ok {
+		t.Error("empty module section should still enable the module")
+	}
+	if cfg.Signal.ConfigDir != filepath.Join(cfg.DataDir, "signal-cli") {
+		t.Errorf("signal config dir = %s", cfg.Signal.ConfigDir)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	_, err := load(t, `
+chat: {transport: signal}
+household:
+  members: [{name: Arnar, allergies: [kryptonite]}, {name: arnar}]
+profiles:
+  - name: a
+    conversations: ["group:x", "dm:Nobody", "chat:y", "group:*"]
+    reply: sometimes
+  - name: a
+    conversations: ["group:x"]
+  - conversations: ["dm:*"]
+`)
+	if err == nil {
+		t.Fatal("expected errors")
+	}
+	for _, want := range []string{
+		`unknown allergen "kryptonite"`,
+		`duplicate name "arnar"`,
+		`no household member named "Nobody"`,
+		`conversation "chat:y"`,
+		`groups must be named explicitly`,
+		`reply "sometimes"`,
+		`duplicate name "a"`,
+		`"group:x" is already bound to profile a`,
+		`profiles[2]: name is required`,
+		`signal.account is required`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+}

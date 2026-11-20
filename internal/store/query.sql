@@ -1,0 +1,77 @@
+-- sync_state ------------------------------------------------
+
+-- name: GetSyncState :one
+SELECT value FROM sync_state WHERE key = ?;
+
+-- name: SetSyncState :exec
+INSERT INTO sync_state (key, value, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+
+-- persons ------------------------------------------------
+
+-- name: ListPersons :many
+SELECT * FROM persons ORDER BY id;
+
+-- name: GetPersonByName :one
+SELECT * FROM persons WHERE name = ? COLLATE NOCASE;
+
+-- name: GetPersonByChatID :one
+SELECT * FROM persons WHERE chat_id = ?;
+
+-- name: InsertPerson :one
+INSERT INTO persons (name, role, birthdate, chat_id, norish_user_id, notes_text, allergies_json,
+                     diet_override, source, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: UpdatePersonFromConfig :exec
+UPDATE persons
+SET role = ?, birthdate = ?, chat_id = ?, norish_user_id = ?, notes_text = ?, allergies_json = ?,
+    diet_override = ?, updated_at = ?
+WHERE id = ?;
+
+-- household_settings ------------------------------------------------
+
+-- name: GetSetting :one
+SELECT * FROM household_settings WHERE key = ?;
+
+-- name: InsertSettingIfMissing :exec
+INSERT INTO household_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (key) DO NOTHING;
+
+-- name: SetSetting :exec
+INSERT INTO household_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_by = excluded.updated_by,
+  updated_at = excluded.updated_at;
+
+-- messages ------------------------------------------------
+
+-- name: InsertMessage :one
+INSERT INTO messages (transport, conversation_id, author_id, sent_ts, direction, person_id, author_name,
+  kind, body, reply_to_author, reply_to_ts, reaction_emoji, reaction_target_author, reaction_target_ts,
+  reaction_removed, attachments_json, mentions_bot, profile, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (transport, conversation_id, author_id, sent_ts) DO NOTHING
+RETURNING id;
+
+-- Newest first (by log order, not sender clocks); callers reverse.
+-- Incoming messages are bounded by max_id; the bot's own messages are
+-- always included.
+-- name: RecentMessages :many
+SELECT * FROM messages
+WHERE transport = sqlc.arg(transport) AND conversation_id = sqlc.arg(conversation_id)
+  AND (id <= sqlc.arg(max_id) OR direction = 'out')
+ORDER BY id DESC
+LIMIT sqlc.arg(limit);
+
+-- name: GetMessageByRef :one
+SELECT * FROM messages
+WHERE transport = ? AND conversation_id = ? AND author_id = ? AND sent_ts = ?;
+
+-- agent_runs ------------------------------------------------
+
+-- name: InsertAgentRun :one
+INSERT INTO agent_runs (kind, profile, conversation_id, trigger, model, input_summary, transcript_json,
+  tokens_in, tokens_out, duration_ms, outcome, error, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;

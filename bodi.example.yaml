@@ -1,0 +1,62 @@
+# bodi configuration. Secrets come from the environment:
+#   BODI_LLM_API_KEY     OpenRouter (or any OpenAI-compatible) API key
+#   BODI_NORISH_API_KEY  meals module: norish → Settings → User → API keys
+#
+# Any value may reference environment variables as ${NAME} or
+# ${NAME:-default} ($${ for a literal "${"), e.g. account: "${BOT_NUMBER}",
+# chat_id: "${ARNAR_ACI}", conversations: ["group:${MATUR_GROUP_ID}"], to
+# keep identifiers in the same env file as the secrets.
+data_dir: data
+listen_addr: 127.0.0.1:8091 # /healthz
+timezone: Atlantic/Reykjavik
+bot_name: bodi # how the bot refers to itself; console @-mentions use it
+
+# Shared by every profile and module. chat_id is the Signal number or ACI
+# (the console uses names). Children usually have no chat_id.
+household:
+  members:
+    - name: Arnar
+      chat_id: "+3540000000"
+    - name: Leo
+      role: child
+      birthdate: 2022-03-01
+      allergies: [peanut]
+
+llm:
+  base_url: https://openrouter.ai/api/v1
+  model: "" # default chat model for profiles that don't set one
+
+chat:
+  transport: console # console | signal
+
+signal:
+  account: "+3540000000" # the bot's own number
+  # command: signal-cli
+  # config_dir: data/signal-cli
+  accept_sync_messages: false # true only when linked to your own account for testing
+
+# A profile binds conversations to a prompt, a model, a reply policy and a
+# tool allowlist. Selectors: group:<signal group id>, dm:<person name>, dm:*.
+# A conversation bound to no profile is ignored (and never logged).
+profiles:
+  - name: meals
+    conversations: ["group:matur"] # console: /group matur; signal: the base64 id
+    prompt_file: prompts/meals.md
+    tools: ["meals.*", "people.list"]
+    reply: addressed # addressed | always | auto
+
+  - name: assistant
+    conversations: ["dm:*"]
+    prompt_file: prompts/assistant.md
+    tools: ["notes.*", "people.*", "meals.search_recipes", "meals.get_recipe"]
+
+# A module is enabled when its section is present (empty is fine).
+modules:
+  notes:
+  meals:
+    diet: vegetarian # seeded once; can be changed from chat (meals.set_diet)
+    classify_model: "" # e.g. a cheap model id; empty disables ingredient labelling
+    norish:
+      base_url: http://127.0.0.1:3031
+      requests_per_hour: 350
+      sync_interval: 30m

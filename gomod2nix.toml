@@ -1,0 +1,258 @@
+schema = 3
+
+[mod]
+  [mod.'cel.dev/expr']
+    version = 'v0.25.1'
+    hash = 'sha256-TEdMxFUPK7IZuCXMufwCkbN+ZZIXSQclljIybFZcByo='
+
+  [mod.'filippo.io/edwards25519']
+    version = 'v1.2.0'
+    hash = 'sha256-VOgoreEdslftsR/MyEnZAlutqvph4T57NR1mT9+APfg='
+
+  [mod.'github.com/antlr4-go/antlr/v4']
+    version = 'v4.13.1'
+    hash = 'sha256-beAuxHNRUuhzcSJUh/8ztVf1zCUiaT72fg2Jvx0AuNQ='
+
+  [mod.'github.com/coder/websocket']
+    version = 'v1.8.15'
+    hash = 'sha256-6QnIQMMUSzrDXaUfO+9cl4uDh0SHizFUf4GpHmJedtk='
+
+  [mod.'github.com/coreos/go-semver']
+    version = 'v0.3.1'
+    hash = 'sha256-ZZPTQW8xCqYk4vERTu/nBvCB9D01xO3XfnyFPb0nQG8='
+
+  [mod.'github.com/creasty/defaults']
+    version = 'v1.11.0'
+    hash = 'sha256-cKBa1OwzmiiSTCsub8CMog0whMOywkKjnrnkdBMwwis='
+
+  [mod.'github.com/cubicdaiya/gonp']
+    version = 'v1.0.4'
+    hash = 'sha256-EzI6qi2dYF/aCSNXe1zhoA24gaj6AFjHPwBbD2v7L64='
+
+  [mod.'github.com/davecgh/go-spew']
+    version = 'v1.1.1'
+    hash = 'sha256-nhzSUrE1fCkN0+RL04N4h8jWmRFPPPWbCuDc7Ss0akI='
+
+  [mod.'github.com/dustin/go-humanize']
+    version = 'v1.0.1'
+    hash = 'sha256-yuvxYYngpfVkUg9yAmG99IUVmADTQA0tMbBXe0Fq0Mc='
+
+  [mod.'github.com/fatih/structtag']
+    version = 'v1.2.0'
+    hash = 'sha256-Y2pjiEmMsxfUH8LONU2/f8k1BibOHeLKJmi4uZm/SSU='
+
+  [mod.'github.com/go-sql-driver/mysql']
+    version = 'v1.9.3'
+    hash = 'sha256-37CNj7G2S20w98rVAyFiScHQ5uXI/NSYY6Gsl41UwgY='
+
+  [mod.'github.com/google/cel-go']
+    version = 'v0.28.0'
+    hash = 'sha256-86MSoJX3fovcAWir41Z34nM0HcaDh0yRA+lIiVA1gEM='
+
+  [mod.'github.com/google/uuid']
+    version = 'v1.6.0'
+    hash = 'sha256-VWl9sqUzdOuhW0KzQlv0gwwUQClYkmZwSydHG2sALYw='
+
+  [mod.'github.com/inconshreveable/mousetrap']
+    version = 'v1.1.0'
+    hash = 'sha256-XWlYH0c8IcxAwQTnIi6WYqq44nOKUylSWxWO/vi+8pE='
+
+  [mod.'github.com/jackc/pgpassfile']
+    version = 'v1.0.0'
+    hash = 'sha256-H0nFbC34/3pZUFnuiQk9W7yvAMh6qJDrqvHp+akBPLM='
+
+  [mod.'github.com/jackc/pgservicefile']
+    version = 'v0.0.0-20240606120523-5a60cdf6a761'
+    hash = 'sha256-ETpGsLAA2wcm5xJBayr/mZrCE1YsWbnkbSSX3ptrFn0='
+
+  [mod.'github.com/jackc/pgx/v5']
+    version = 'v5.9.2'
+    hash = 'sha256-+R23f/i6n/iUkwc33WadubkUNIslDQraeLWdFdOXGD8='
+
+  [mod.'github.com/jackc/puddle/v2']
+    version = 'v2.2.2'
+    hash = 'sha256-IUxdu4JYfsCh/qlz2SiUWu7EVPHhyooiVA4oaS2Z6yk='
+
+  [mod.'github.com/jinzhu/inflection']
+    version = 'v1.0.0'
+    hash = 'sha256-3h3pHib5MaCXKyKLIMyQnSptDJ16kPjCOQPoEBoQsZg='
+
+  [mod.'github.com/mattn/go-isatty']
+    version = 'v0.0.20'
+    hash = 'sha256-qhw9hWtU5wnyFyuMbKx+7RB8ckQaFQ8D+8GKPkN3HHQ='
+
+  [mod.'github.com/mfridman/interpolate']
+    version = 'v0.0.2'
+    hash = 'sha256-3u04CYOy7PLMctdkum5pltSTkYya8EfXJexbW7j0KB8='
+
+  [mod.'github.com/ncruces/go-sqlite3']
+    version = 'v0.32.0'
+    hash = 'sha256-cn8/vRJpr8hEYFZvkFpG3MW2uDOU34JCnSTiz07oKcU='
+
+  [mod.'github.com/ncruces/go-strftime']
+    version = 'v1.0.0'
+    hash = 'sha256-GYIwYDONuv/yTE0AEugCHQbtV3oiBaco93xUNYFcVBQ='
+
+  [mod.'github.com/ncruces/julianday']
+    version = 'v1.0.0'
+    hash = 'sha256-EelxOI6DLHy0jYnAcTeda24wLWkGOYuFtoJvuDg874s='
+
+  [mod.'github.com/openai/openai-go/v3']
+    version = 'v3.77.0'
+    hash = 'sha256-LenB6Vt0Q/VR2PigGepH02Su5FndNmHQOHObP3/wCBA='
+
+  [mod.'github.com/pganalyze/pg_query_go/v6']
+    version = 'v6.2.2'
+    hash = 'sha256-MJ9KiA4liN0JBgfG7QjHkBeciPSsj0VxS7b8nF8VQXE='
+
+  [mod.'github.com/pingcap/errors']
+    version = 'v0.11.5-0.20250523034308-74f78ae071ee'
+    hash = 'sha256-vOPr6AcOjXUe6Okxtz0WhQjW9qFeV6RQzdD1gUW0J7c='
+
+  [mod.'github.com/pingcap/failpoint']
+    version = 'v0.0.0-20240528011301-b51a646c7c86'
+    hash = 'sha256-ivsfJW5MdgAjFqvd05Prjo78h5bh59ZzhPOjqXlpGkU='
+
+  [mod.'github.com/pingcap/log']
+    version = 'v1.1.0'
+    hash = 'sha256-JT33CJMknTXha1ERt4s6vV9fyx99J+Ot8rFrNKXTsTc='
+
+  [mod.'github.com/pingcap/tidb/pkg/parser']
+    version = 'v0.0.0-20260418072757-ce92298d1124'
+    hash = 'sha256-mr2F5IaLhPDRTsbeUCvTblPt8R5C9u+vlYB4jwzM3YM='
+
+  [mod.'github.com/pressly/goose/v3']
+    version = 'v3.27.0'
+    hash = 'sha256-RNn1Ghw8DKne+KvHavrmoBqLy2qfxnkVgNSqDaVViPA='
+
+  [mod.'github.com/remyoudompheng/bigfft']
+    version = 'v0.0.0-20230129092748-24d4a6f8daec'
+    hash = 'sha256-vYmpyCE37eBYP/navhaLV4oX4/nu0Z/StAocLIFqrmM='
+
+  [mod.'github.com/riza-io/grpc-go']
+    version = 'v0.2.0'
+    hash = 'sha256-toqQdnwlcKbJHl1mv9cDBwRfyXAMBwbfun+yC9+Rwgw='
+
+  [mod.'github.com/sethvargo/go-retry']
+    version = 'v0.3.0'
+    hash = 'sha256-1ZnFRHAaQjralGKVRoCbiwCXXB3w4kS3f+2hK9S8lbU='
+
+  [mod.'github.com/spf13/cobra']
+    version = 'v1.10.2'
+    hash = 'sha256-nbRCTFiDCC2jKK7AHi79n7urYCMP5yDZnWtNVJrDi+k='
+
+  [mod.'github.com/spf13/pflag']
+    version = 'v1.0.10'
+    hash = 'sha256-uDPnWjHpSrzXr17KEYEA1yAbizfcsfo5AyztY2tS6ZU='
+
+  [mod.'github.com/sqlc-dev/doubleclick']
+    version = 'v1.0.0'
+    hash = 'sha256-Wr/ngDjezBnQaLT3al3BrkxVZQvkTXqVHWuXl4sZz6s='
+
+  [mod.'github.com/sqlc-dev/sqlc']
+    version = 'v1.31.1'
+    hash = 'sha256-Pfd1KR6D3KE+QirOmIiWdd8eDmEpMguOqTom8A90TJA='
+
+  [mod.'github.com/tetratelabs/wazero']
+    version = 'v1.11.0'
+    hash = 'sha256-bXmvMmQLsfyEa3C1kjE0AAVhGzj2tIiO67MxI3otMo8='
+
+  [mod.'github.com/tidwall/gjson']
+    version = 'v1.19.0'
+    hash = 'sha256-H0tqaftwuKVjuvlPov1Fr1a5W0JZmWUkOlPxY5qtSTE='
+
+  [mod.'github.com/tidwall/match']
+    version = 'v1.1.1'
+    hash = 'sha256-M2klhPId3Q3T3VGkSbOkYl/2nLHnsG+yMbXkPkyrRdg='
+
+  [mod.'github.com/tidwall/pretty']
+    version = 'v1.2.1'
+    hash = 'sha256-S0uTDDGD8qr415Ut7QinyXljCp0TkL4zOIrlJ+9OMl8='
+
+  [mod.'github.com/tidwall/sjson']
+    version = 'v1.2.5'
+    hash = 'sha256-OYGNolkmL7E1Qs2qrQ3IVpQp5gkcHNU/AB/z2O+Myps='
+
+  [mod.'github.com/wasilibs/go-pgquery']
+    version = 'v0.0.0-20250409022910-10ac41983c07'
+    hash = 'sha256-627pU7bo9+lKbxQ6VqKFPK8wwQ/glvHCU2SRwzXIvog='
+
+  [mod.'github.com/wasilibs/wazero-helpers']
+    version = 'v0.0.0-20240620070341-3dff1577cd52'
+    hash = 'sha256-loW4TnvFCiR2VXlGIoA6waZmXk2jxZyhq5wImdvm3Ig='
+
+  [mod.'go.uber.org/atomic']
+    version = 'v1.11.0'
+    hash = 'sha256-TyYws/cSPVqYNffFX0gbDml1bD4bBGcysrUWU7mHPIY='
+
+  [mod.'go.uber.org/multierr']
+    version = 'v1.11.0'
+    hash = 'sha256-Lb6rHHfR62Ozg2j2JZy3MKOMKdsfzd1IYTR57r3Mhp0='
+
+  [mod.'go.uber.org/zap']
+    version = 'v1.27.0'
+    hash = 'sha256-8655KDrulc4Das3VRduO9MjCn8ZYD5WkULjCvruaYsU='
+
+  [mod.'golang.org/x/exp']
+    version = 'v0.0.0-20260218203240-3dfff04db8fa'
+    hash = 'sha256-vsit1x+iQymfiWhINdZgd4wQhMoWMp3tqcjbDjcV0oY='
+
+  [mod.'golang.org/x/net']
+    version = 'v0.60.0'
+    hash = 'sha256-Xxed9Zp1f2+e8Gsrz8OQ4hI/Xo8+2RfwaV3+aaykvro='
+
+  [mod.'golang.org/x/sync']
+    version = 'v0.25.0'
+    hash = 'sha256-exsN7AZ9kxJ+V5TK5XewgUVKAu3L0FqmNe95mlPMMSI='
+
+  [mod.'golang.org/x/sys']
+    version = 'v0.48.0'
+    hash = 'sha256-u+LwI76YIeg1asQKZItD2mnL4Yvx8veLhBuL8wv60Ls='
+
+  [mod.'golang.org/x/text']
+    version = 'v0.42.0'
+    hash = 'sha256-bviKbNmkN4Yf2dpgwmP6yNcZEakCcv1R+YyAxCdJGkY='
+
+  [mod.'golang.org/x/time']
+    version = 'v0.16.0'
+    hash = 'sha256-OvekWcaTHMs5n3Img4EmYaORRgSmybBS+tObSnPqftY='
+
+  [mod.'google.golang.org/genproto/googleapis/api']
+    version = 'v0.0.0-20260120221211-b8f7ae30c516'
+    hash = 'sha256-xjJZCqdigmRpJaXUEKAiWh/XFOeVmRp6jKGem/nly7U='
+
+  [mod.'google.golang.org/genproto/googleapis/rpc']
+    version = 'v0.0.0-20260217215200-42d3e9bedb6d'
+    hash = 'sha256-pnGJ+eFKWgDoT8oYp88FEOaafs+WJe3vsZHyZLSj5pU='
+
+  [mod.'google.golang.org/grpc']
+    version = 'v1.80.0'
+    hash = 'sha256-+p50KGJvGWdpB/4f0h477dCAfoOL5m2PzG8BGOekVgY='
+
+  [mod.'google.golang.org/protobuf']
+    version = 'v1.36.11'
+    hash = 'sha256-7W+6jntfI/awWL3JP6yQedxqP5S9o3XvPgJ2XxxsIeE='
+
+  [mod.'gopkg.in/natefinch/lumberjack.v2']
+    version = 'v2.2.1'
+    hash = 'sha256-GaXWRDxhGy4Z4mgE+bJ8OE9SVvYUa9TnNiydnp2s1Ms='
+
+  [mod.'gopkg.in/yaml.v3']
+    version = 'v3.0.1'
+    hash = 'sha256-FqL9TKYJ0XkNwJFnq9j0VvJ5ZUU1RvH/52h/f5bkYAU='
+
+  [mod.'modernc.org/libc']
+    version = 'v1.68.0'
+    hash = 'sha256-7rrTDi2mulHJlYtIIMimmf65I1l3Z080Bh5OsOGBsvE='
+
+  [mod.'modernc.org/mathutil']
+    version = 'v1.7.1'
+    hash = 'sha256-COZ5rF2GhQVR1r6a0DanJ8qwQ94JSKdQxTMWrDzE0Cc='
+
+  [mod.'modernc.org/memory']
+    version = 'v1.11.0'
+    hash = 'sha256-MkybF8vvrxXS5j7O8w3skwTo0aMo1yjWS0K440rYcHM='
+
+  [mod.'modernc.org/sqlite']
+    version = 'v1.46.1'
+    hash = 'sha256-9LNxkEmstJOY4GUCzbDxCkBitHH+ZH7jmKz8xlCGmNE='

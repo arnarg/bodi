@@ -1,0 +1,278 @@
+# bodi: implementation
+
+How the design in [`design.md`](design.md) is built. Go 1.26, SQLite
+(modernc, no cgo), goose migrations, sqlc queries, gomod2nix packaging.
+
+## Package map
+
+```
+cmd/bodi/                      CLI: serve | check | tools | job <name> | signal-cli <args…>
+internal/
+  app/                         wiring (app.go), check/tools/job commands (commands.go), end-to-end test
+  chat/                        transport-neutral types: Conversation, Message, Outgoing, Transport
+    signalcli/                 signal-cli child: process.go (exec, pipes, stderr), rpc.go (JSON-RPC client),
+                               transport.go (supervisor, envelope → Message, send/react/typing), wire.go
+    console/                   terminal transport for development: several groups, DMs, /as, /react, /reply
+  bot/                         dispatcher: resolve → route → log → per-conversation worker → agent → reply
+                               (bot.go); system prompt and history rendering (prompt.go)
+  agent/                       tool registry, allowlisted Toolset (tool.go), the run loop (agent.go)
+  profile/                     config.Profile → Profile (toolset resolved), conversation → profile Router
+  module/                      Module / Prompter / Checker / Factory / Deps / Poster contract
+  sched/                       interval and daily jobs; outcomes stored as sync_state "job.<name>"
+  config/                      YAML config, defaults, validation, selectors, secrets from env
+  store/ (+ queries/)          core persistence: persons, household_settings, messages, agent_runs, sync_state
+  database/ (+ migrations/)    open SQLite, goose per migration set (core: goose_db_version)
+  domain/                      household vocabulary: Person, Role, DietLabel, Allergen, AgeConstraint, MealType
+  llm/ (+ fake/)               OpenAI-compatible Chat Completions adapter; scripted fake for tests
+  modules/
+    people/                    read-only household tools
+    notes/ (+ notesdb/, migrations/)    per-person notes
+    meals/                     module (meals.go), safety verdict (safety.go)
+      norish/                  norish REST + internal tRPC client, rate limiter (from mealer)
+      mirror/                  sync norish → local mirror, drive labelling (from mealer)
+      classify/                ingredient and meal-type labelling via strict JSON schema (from mealer)
+      mealstore/ (+ queries/, migrations/)  mirror + label cache tables (goose_meals)
+nix/module.nix                 NixOS module
+package.nix, flake.nix         gomod2nix build
+prompts/                       example profile prompts
+bodi.example.yaml              annotated example config
+```
+
+Dependency direction: `cmd → app → {bot, modules, chat/*, sched, profile}
+→ {agent, store, module} → {chat, domain, llm, config}`. Modules import
+core packages, never each other.
+
+## Message flow
+
+1. **Receive.** `signalcli.Transport.Receive` starts the child process and
+   runs `runOnce` until it exits, then restarts with backoff. The client's
+   `readLoop` reads stdout line by line:
+   - responses (`id`, no `method`) go to the waiting `Call`;
+   - `receive` notifications go into a 1024-slot channel.
+
+   A dispatcher goroutine drains the channel. It waits for the first
+   `getUserStatus` (the bot's ACI) before dispatching, then converts each
+   envelope with `toMessage`:
+   - mentions are rendered from UTF-16 offsets;
+   - `Addressed` is set by a mention or quote of the bot, or by a direct chat;
+   - receipts, typing and group updates are dropped;
+   - in linked test mode, sync messages and echoes of the bot's own sends
+     are handled.
+
+   The result goes to `bot.Handle`.
+2. **Handle** (on the dispatcher goroutine, so it must be quick):
+   - resolve the sender to a `domain.Person` by ACI, then number (or by
+     name on the console);
+   - `Router.Route` returns the profile; no profile means ignore (logged
+     once);
+   - strangers get one refusal in a DM and are never triggers;
+   - `Store.RecordMessage` (with `context.WithoutCancel`) dedups on
+     `(transport, conversation, author, timestamp)` and returns the log id;
+   - reactions and empty messages stop here;
+   - everything else is enqueued on the conversation's worker (64 slots;
+     overflow drops the trigger, but the message is already logged).
+3. **Worker** (one goroutine per conversation, created on first use):
+   - drains everything queued into a batch;
+   - picks the trigger: the last item that is addressed (or any item,
+     under `always`/`auto`);
+   - answers `ping` directly;
+   - otherwise turns the typing indicator on and builds `agent.Env` with
+     the trigger's sender;
+   - builds the system prompt (`prompt.go`) and the history: the newest
+     `history` messages up to the batch's last log id, plus the bot's own
+     messages, rendered as `Name: text`, `[Name reacted 👍 to Arnar's
+     message "…"]` and `[replying to your message "…"]`;
+   - runs the agent and records the run;
+   - sends the reply (quoting the trigger if the group moved on) unless it
+     is empty or `NO_REPLY`, and logs it.
+
+   Panics are recovered per batch. `Serve` closes every queue when the
+   transport stops and waits for the workers to drain.
+4. **Agent** (`agent.Runner.Run`):
+   - calls the model with the toolset's schemas;
+   - for each tool call, looks up the wire name *in the toolset only*,
+     validates the JSON, and runs the tool with a timeout and panic
+     recovery;
+   - appends the results and repeats;
+   - the final step goes out without tools.
+
+## Data model
+
+All tables live in one SQLite file (`<data_dir>/bodi.db`, WAL, foreign
+keys on).
+
+| Table | Owner | Notes |
+|---|---|---|
+| `persons` | core | seeded from `household.members` on every start (config wins); `chat_id` unique |
+| `household_settings` | core | JSON values with provenance (`config`, `person:<id>`); `SeedSetting` writes only if missing, so changes made from chat survive restarts |
+| `messages` | core | only bound conversations; `author_name` snapshot; `profile`; unique on the transport ref |
+| `agent_runs` | core | kind (`chat`, `classify_ingredients`, …), profile, conversation, transcript JSON, tokens, duration |
+| `sync_state` | core | key/value: job outcomes (`job.meals.sync`), cursors |
+| `notes` | notes | `person_id` FK, `profile` provenance |
+| `mirror_recipes`, `mirror_recipe_ingredients`, `mirror_fts`, `ingredient_labels` | meals | derived from norish; safe to rebuild |
+
+Migrations: `internal/database/migrations` (core, table `goose_db_version`),
+`internal/modules/notes/migrations` (`goose_notes`) and
+`internal/modules/meals/mealstore/migrations` (`goose_meals`). Queries are
+written for sqlc (`sqlc.yaml` has one entry per package), and the
+generated code is committed. After changing a migration or a `query.sql`,
+run `go tool sqlc generate`. Hand-written SQL lives only where sqlc can't
+model it (FTS5 in `mealstore/mirror.go`).
+
+## Configuration
+
+See [`../bodi.example.yaml`](../bodi.example.yaml).
+
+- **Core sections:** `data_dir`, `listen_addr`, `timezone`, `bot_name`,
+  `household`, `llm`, `chat`, `signal`, `profiles`.
+- **Module sections:** `modules.<name>`, decoded by the module with unknown
+  keys rejected.
+- **Profile fields:** `name`, `conversations`, `prompt` | `prompt_file`
+  (relative to the config file), `model` (default `llm.model`), `tools`,
+  `reply`, `history` (40), `max_steps` (8), `allow_strangers`.
+- **Secrets come from the environment:** `BODI_LLM_API_KEY`, and per
+  module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;
+  it doesn't fail startup. With no LLM key the bot answers `ping` and
+  explains that it has no model.
+- **Environment substitution** (`config/env.go`): any scalar value may
+  reference `${NAME}` (an error if unset) or `${NAME:-default}`; write
+  `$${` for a literal `${`. This keeps identifiers out of the
+  world-readable Nix store, next to the secrets in the `EnvironmentFile`:
+
+  ```yaml
+  signal: {account: "${BOT_NUMBER}"}
+  household:
+    members: [{name: Arnar, chat_id: "${ARNAR_ACI}"}]
+  profiles:
+    - {name: meals, conversations: ["group:${MATUR_GROUP_ID}"], tools: ["meals.*"]}
+  ```
+
+  - Substitution runs on the parsed YAML tree, one value at a time: an
+    env value can't inject YAML structure, and map keys are never
+    expanded.
+  - Unquoted values are re-typed afterwards, so `requests_per_hour:
+    ${RATE}` still decodes as an int.
+  - A bare `$` (e.g. in a prompt) is left alone.
+  - `modules:` sections are covered too, since they're decoded from the
+    same tree.
+  - Every missing variable is reported with its line number.
+  - In Nix, escape the dollar: `"\${BOT_NUMBER}"`.
+  - Prompt files are not expanded.
+- **Startup validation:** member names, allergens and diets; selectors
+  well-formed and unique; `dm:<name>` naming a real member; reply policy;
+  bounds; tool patterns that match at least one tool; tool names
+  prefixed with their module.
+
+## Adding a module
+
+1. Create `internal/modules/<name>/` with a `New(ctx, module.Deps,
+   *yaml.Node) (module.Module, error)`:
+   - decode the config section with `module.Decode` onto defaults;
+   - run migrations with `database.MigrateFS(ctx, deps.DB, fs,
+     "goose_<name>")`.
+2. Return tools named `<name>.<tool>`:
+   - write the JSON Schema for the parameters;
+   - decode arguments with `agent.Args[T]` (rejects unknown fields);
+   - return JSON with `agent.JSON`;
+   - set `Mutates` on tools that change state;
+   - use `env.Person` for anything person-scoped.
+3. Optionally implement `Prompter` (context for profiles using the
+   module) and `Checker` (for `bodi check`). Return `Jobs()` named
+   `<name>.<job>`. Post with `deps.Post`.
+4. Register the factory in `app.Factories`. If it has sqlc queries, add an
+   entry to `sqlc.yaml`.
+5. Enable it under `modules:` and allow its tools in a profile. Check the
+   result with `bodi tools`.
+
+## Testing
+
+`go test ./...` needs no network, no Signal and no LLM.
+
+| Test | Covers |
+|---|---|
+| `app/app_test.go` | End-to-end through the real wiring with the console transport and a scripted fake model: routing to two profiles, the per-profile tools and models offered, a model calling an existing tool outside its allowlist (rejected, state unchanged), person-scoped notes, strangers refused once and not logged, `ping`, and the system prompt content. Also: a typo in a tool pattern fails startup. |
+| `chat/signalcli` | The test binary doubles as a fake signal-cli (`TestMain` + `BODI_FAKE_SIGNAL_CLI`) speaking JSON-RPC on stdio. Covers envelope conversion (mentions with astral-plane emoji, quotes, reactions, DMs, receipts dropped), argv, a handler that replies from inside the handler, process exit and restart, RPC errors, and linked-device sync filtering. |
+| `bot` | Unrouted groups ignored and not logged; messages arriving mid-run batched into one run with history bounded by log id; `addressed` vs `auto` + `NO_REPLY`. |
+| `agent` | Glob selection, typo detection, name validation, allowlist enforcement, panic and bad-argument handling, the last step without tools, UTF-8-safe truncation. |
+| Others | `config` (validation, prompt files), `profile` (routing precedence), `sched` (daily times across days, panics recorded, intervals), `store` (seeding, settings seeded once, history bounds), `meals` (safety verdict), plus mealer's tests for norish, mirror, classify and mealstore. |
+
+The suite passes with `-race` (needs cgo; `nix shell nixpkgs#gcc`).
+
+## Deployment (NixOS)
+
+```nix
+{
+  imports = [ bodi.nixosModules.default ];
+  services.bodi = {
+    enable = true;
+    # BODI_LLM_API_KEY, BODI_NORISH_API_KEY, plus BOT_NUMBER, ARNAR_ACI, MATUR_GROUP_ID
+    environmentFile = "/nix/persist/etc/bodi/env";
+    settings = {
+      timezone = "Atlantic/Reykjavik";
+      signal.account = "\${BOT_NUMBER}";
+      llm.model = "…";
+      household.members = [ { name = "Arnar"; chat_id = "\${ARNAR_ACI}"; } ];
+      profiles = [
+        { name = "meals"; conversations = [ "group:\${MATUR_GROUP_ID}" ]; prompt_file = ./prompts/meals.md; tools = [ "meals.*" "people.list" ]; }
+        { name = "assistant"; conversations = [ "dm:*" ]; prompt_file = ./prompts/assistant.md; tools = [ "notes.*" "people.*" ]; }
+      ];
+      modules = { meals = { diet = "vegetarian"; classify_model = "…"; }; notes = { }; };
+    };
+  };
+}
+```
+
+What the module sets up:
+
+- One service, running as the static user `bodi`, with state in
+  `/var/lib/bodi` (mode `0700`). The `signal-cli/` subdirectory holds the
+  account keys: back it up.
+- It fills in `data_dir`, `chat.transport = "signal"`, `signal.command` (a
+  store path) and `signal.config_dir`.
+- Nix paths in settings (`prompt_file`) are copied to the store.
+- Hardening: `ProtectSystem=strict`, an empty capability set, restricted
+  address families, and more. It does not use `MemoryDenyWriteExecute`,
+  because the JVM's JIT needs W+X pages.
+- A `bodi` wrapper on `PATH`, for admin commands. It passes the generated
+  config and loads the environment file (so `${…}` references resolve).
+  Run it with `sudo`: it reads the env file as root, then drops to the
+  `bodi` user with `runuser`, so signal-cli's files keep the right owner.
+
+```sh
+systemctl stop bodi
+sudo bodi signal-cli register --voice     # captcha: see signal-cli docs
+sudo bodi signal-cli verify 123456
+sudo bodi signal-cli setPin 1234-5678     # registration lock
+sudo bodi signal-cli updateProfile --given-name Bodi
+# add the bot to a group from a phone, then:
+sudo bodi signal-cli -o json listGroups   # ids to bind in profiles
+sudo bodi check                            # LLM config, tools per profile, norish, signal groups
+systemctl start bodi
+```
+
+Packaging:
+
+- `nix build .#bodi`; the deps are in `gomod2nix.toml`. After changing Go
+  dependencies, run `gomod2nix generate` in `nix develop`.
+- Verified on 2026-11-20: the package builds, the module evaluates in a
+  throwaway NixOS system, and the binary loads the config the module
+  generates.
+
+## Operations
+
+- **Logs:** JSON on stderr (journald). In console mode they go to
+  `<data_dir>/bodi.log`. Useful messages:
+  - `ignoring conversation not bound to any profile` (with the group id
+    and title);
+  - `message from unknown sender`;
+  - `agent: model called a tool outside the profile's allowlist`;
+  - `signal-cli exited; restarting`;
+  - lines prefixed `signal-cli` (its own stderr).
+- **Health:** `GET /healthz` on `listen_addr` returns `{ok, transport,
+  signal_cli: {up, since, restarts}}`, or 503 while signal-cli is down.
+- **Inspecting runs:** `sqlite3 /var/lib/bodi/bodi.db "select created_at,
+  profile, outcome, tokens_in, tokens_out, error from agent_runs order by
+  id desc limit 20"`.
+- **Running a job by hand:** `bodi job meals.sync`.
+- **Keep signal-cli current.** Signal's servers reject clients that are a
+  few months out of date. Follow nixpkgs.

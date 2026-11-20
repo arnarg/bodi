@@ -1,0 +1,188 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/arnarg/bodi/internal/agent"
+	"github.com/arnarg/bodi/internal/chat"
+	"github.com/arnarg/bodi/internal/config"
+	"github.com/arnarg/bodi/internal/database"
+	"github.com/arnarg/bodi/internal/llm"
+	"github.com/arnarg/bodi/internal/llm/fake"
+	"github.com/arnarg/bodi/internal/profile"
+	"github.com/arnarg/bodi/internal/store"
+)
+
+// scripted is a transport that delivers fixed messages, then waits for
+// the expected number of sends.
+type scripted struct {
+	msgs  []chat.Message
+	gate  chan struct{} // closed to release message index 1.. (lets a run start mid-stream)
+	mu    sync.Mutex
+	sent  []chat.Outgoing
+	sends chan struct{}
+}
+
+func (s *scripted) Name() string      { return "test" }
+func (s *scripted) Self() chat.Sender { return chat.Sender{ID: "bot"} }
+func (s *scripted) Receive(ctx context.Context, h chat.Handler) error {
+	for i, m := range s.msgs {
+		if i == 1 && s.gate != nil {
+			<-s.gate
+		}
+		if err := h(ctx, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s *scripted) Send(_ context.Context, m chat.Outgoing) (chat.MessageRef, error) {
+	s.mu.Lock()
+	s.sent = append(s.sent, m)
+	n := len(s.sent)
+	s.mu.Unlock()
+	if s.sends != nil {
+		s.sends <- struct{}{}
+	}
+	return chat.MessageRef{AuthorID: "bot", Timestamp: int64(1000 + n)}, nil
+}
+func (s *scripted) React(context.Context, chat.Conversation, chat.MessageRef, string) error {
+	return nil
+}
+func (s *scripted) Typing(context.Context, chat.Conversation, bool) error { return nil }
+
+func newBot(t *testing.T, tr chat.Transport, model llm.Model, profiles ...config.Profile) *Bot {
+	t.Helper()
+	ctx := context.Background()
+	db, err := database.Open(filepath.Join(t.TempDir(), "b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := database.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(db)
+	if err := st.SeedHousehold(ctx, config.Household{Members: []config.Member{{Name: "Arnar", Role: "adult", ChatID: "u-arnar"}, {Name: "Ally", Role: "adult", ChatID: "u-ally"}}}); err != nil {
+		t.Fatal(err)
+	}
+	reg := agent.NewRegistry()
+	_ = reg.Add(agent.Tool{Name: "x.y", Run: func(context.Context, agent.Env, json.RawMessage) (string, error) { return "", nil }})
+	for i := range profiles {
+		if profiles[i].MaxSteps == 0 {
+			profiles[i].MaxSteps, profiles[i].History = 4, 40
+		}
+	}
+	r, err := profile.Build(&config.Config{Profiles: profiles}, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Bot{Transport: tr, Store: st, Router: r, Runner: &agent.Runner{Model: model}, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
+}
+
+func msg(conv chat.Conversation, from string, ts int64, text string, addressed bool) chat.Message {
+	return chat.Message{Conversation: conv, Sender: chat.Sender{ID: from, Name: from}, Ref: chat.MessageRef{AuthorID: from, Timestamp: ts}, Text: text, Addressed: addressed}
+}
+
+func TestUnroutedGroupIsIgnored(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	other := chat.GroupConversation("elsewhere")
+	tr := &scripted{msgs: []chat.Message{msg(other, "u-arnar", 1, "@bodi hi", true), msg(g, "u-arnar", 2, "@bodi hi", true)}}
+	model := &fake.Model{Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+		return &llm.Response{Content: "hello"}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "p", Conversations: []string{"group:g1"}})
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 1 || tr.sent[0].Conversation.ID != "group:g1" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+	var n int
+	_ = b.Store.DB().QueryRow(`SELECT COUNT(*) FROM messages WHERE conversation_id = 'group:elsewhere'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("unrouted conversation was logged")
+	}
+}
+
+func TestQueuedMessagesBatchIntoOneRun(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	release := make(chan struct{})
+	tr := &scripted{gate: make(chan struct{}), msgs: []chat.Message{
+		msg(g, "u-arnar", 1, "@bodi first", true),
+		msg(g, "u-ally", 2, "@bodi second", true),
+		msg(g, "u-arnar", 3, "@bodi third", true),
+	}}
+	var mu sync.Mutex
+	var seen [][]string
+	model := &fake.Model{Func: func(_ string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
+		var texts []string
+		for _, m := range msgs[1:] {
+			texts = append(texts, m.Content)
+		}
+		mu.Lock()
+		seen = append(seen, texts)
+		first := len(seen) == 1
+		mu.Unlock()
+		if first {
+			close(tr.gate) // deliver the rest while this run is in progress
+			<-release
+		}
+		return &llm.Response{Content: "ok"}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "p", Conversations: []string{"group:g1"}})
+	go func() { time.Sleep(100 * time.Millisecond); close(release) }()
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("runs = %d: %v", len(seen), seen)
+	}
+	// Run 1 sees only the first message: the others are logged while it
+	// runs, but its history is bounded by log id, so nothing is answered twice.
+	if strings.Join(seen[0], "|") != "Arnar: @bodi first" {
+		t.Errorf("run 1 history = %v", seen[0])
+	}
+	// Run 2 answers both queued messages; its own earlier reply is in log
+	// order (it was sent after they arrived).
+	if got := strings.Join(seen[1], "|"); got != "Arnar: @bodi first|Ally: @bodi second|Arnar: @bodi third|ok" {
+		t.Errorf("run 2 history = %s", got)
+	}
+	if len(tr.sent) != 2 {
+		t.Errorf("sent = %+v", tr.sent)
+	}
+}
+
+func TestReplyPolicies(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	h := chat.GroupConversation("g2")
+	tr := &scripted{msgs: []chat.Message{
+		msg(g, "u-arnar", 1, "chatting", false), // addressed policy: ignored
+		msg(h, "u-arnar", 2, "chatting", false), // auto: model says NO_REPLY
+		msg(h, "u-ally", 3, "bodi, thoughts?", false),
+	}}
+	model := &fake.Model{Func: func(_ string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
+		if !strings.Contains(msgs[0].Content, NoReply) {
+			t.Error("auto profile prompt lacks the NO_REPLY instruction")
+		}
+		if strings.Contains(msgs[len(msgs)-1].Content, "thoughts") {
+			return &llm.Response{Content: "Sure!"}, nil
+		}
+		return &llm.Response{Content: NoReply}, nil
+	}}
+	b := newBot(t, tr, model,
+		config.Profile{Name: "quiet", Conversations: []string{"group:g1"}},
+		config.Profile{Name: "chatty", Conversations: []string{"group:g2"}, Reply: config.ReplyAuto})
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 1 || tr.sent[0].Text != "Sure!" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+}

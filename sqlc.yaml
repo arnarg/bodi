@@ -1,0 +1,26 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    schema: "internal/database/migrations"
+    queries: "internal/store/query.sql"
+    gen:
+      go:
+        package: "queries"
+        out: "internal/store/queries"
+        emit_pointers_for_null_types: true
+  - engine: "sqlite"
+    schema: "internal/modules/meals/mealstore/migrations"
+    queries: "internal/modules/meals/mealstore/query.sql"
+    gen:
+      go:
+        package: "queries"
+        out: "internal/modules/meals/mealstore/queries"
+        emit_pointers_for_null_types: true
+  - engine: "sqlite"
+    schema: ["internal/database/migrations", "internal/modules/notes/migrations"]
+    queries: "internal/modules/notes/query.sql"
+    gen:
+      go:
+        package: "notesdb"
+        out: "internal/modules/notes/notesdb"
+        emit_pointers_for_null_types: true
