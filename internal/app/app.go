@@ -123,7 +123,8 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	// The bot is created before the modules so their Post can refer to it;
 	// it's completed once the router exists.
 	a.Bot = &bot.Bot{Transport: a.Transport, Store: a.Store, BotName: cfg.BotName, Location: cfg.Location(), Log: a.Log,
-		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
+		TranscribeModel: cfg.LLM.TranscribeModel,
+		Runner:          &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
 		Readers: map[string]module.ReadHandler{}}
 
 	names := slices.Clone(alwaysOn)

@@ -74,6 +74,30 @@ type Attachment struct {
 	ContentType string `json:"content_type"`
 	Filename    string `json:"filename,omitempty"`
 	Size        int64  `json:"size,omitempty"`
+	// Transcript is what a voice message says, filled in by the bot the
+	// first time the message is in a model's history and kept in the log.
+	Transcript string `json:"transcript,omitempty"`
+}
+
+// audioFormats maps audio MIME types to the input_audio format names
+// chat-completions providers use. Signal voice notes are audio/aac.
+var audioFormats = map[string]string{
+	"audio/aac": "aac", "audio/x-aac": "aac",
+	"audio/mp4": "m4a", "audio/m4a": "m4a", "audio/x-m4a": "m4a",
+	"audio/mpeg": "mp3", "audio/mp3": "mp3",
+	"audio/ogg": "ogg", "audio/opus": "ogg",
+	"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav",
+	"audio/flac": "flac", "audio/x-flac": "flac",
+	"audio/aiff": "aiff", "audio/x-aiff": "aiff",
+}
+
+// AudioFormat is the input_audio format of an audio attachment a model
+// can listen to, or "" for anything else.
+func (a Attachment) AudioFormat() string { return audioFormats[a.mediaType()] }
+
+func (a Attachment) mediaType() string {
+	ct, _, _ := strings.Cut(a.ContentType, ";")
+	return strings.ToLower(strings.TrimSpace(ct))
 }
 
 // imageTypes are the image formats vision models accept.
@@ -81,8 +105,7 @@ var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/w
 
 // IsImage reports whether the attachment is an image a vision model can read.
 func (a Attachment) IsImage() bool {
-	ct, _, _ := strings.Cut(a.ContentType, ";")
-	return imageTypes[strings.ToLower(strings.TrimSpace(ct))]
+	return imageTypes[a.mediaType()]
 }
 
 // Message is one incoming message.

@@ -89,7 +89,13 @@ core packages, never each other.
      message "…"]` and `[replying to your message "…"]`. Attachments
      read `[sent a photo]` or `[sent a file: menu.pdf]`; the newest
      `images` photos are fetched with `Transport.GetAttachment` and sent
-     as image parts, older ones read `[sent a photo (not shown)]`;
+     as image parts, older ones read `[sent a photo (not shown)]`. Voice
+     messages (audio attachments) are transcribed the first time they are
+     in a history, by `llm.transcribe_model` (an `input_audio` part; a
+     `transcribe` agent run). The transcript is kept on the attachment in
+     `attachments_json` and reads `[voice message] what they said`;
+     without a transcribe model or on failure (retried next run) it reads
+     `[sent a voice message (…)]`;
    - runs the agent and records the run;
    - sends the reply (quoting the trigger if the group moved on) unless it
      is empty or `NO_REPLY`, and logs it.
@@ -136,7 +142,8 @@ model it (FTS5 in `mealstore/mirror.go`).
 See [`../bodi.example.yaml`](../bodi.example.yaml).
 
 - **Core sections:** `data_dir`, `listen_addr`, `timezone`, `bot_name`,
-  `household`, `llm`, `chat`, `signal`, `profiles`.
+  `household`, `llm` (`base_url`, `model`, `transcribe_model`), `chat`,
+  `signal`, `profiles`.
 - **Module sections:** `modules.<name>`, decoded by the module with unknown
   keys rejected.
 - **Profile fields:** `name`, `conversations`, `prompt` | `prompt_file`

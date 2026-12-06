@@ -25,6 +25,7 @@ household:
 llm:
   base_url: https://openrouter.ai/api/v1
   model: "" # default chat model for profiles that don't set one
+  transcribe_model: "" # voice messages → text, once; needs audio input, e.g. google/gemini-2.5-flash
 
 chat:
   transport: console # console | signal

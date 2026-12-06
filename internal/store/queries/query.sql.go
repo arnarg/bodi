@@ -543,6 +543,20 @@ func (q *Queries) RecentMessages(ctx context.Context, arg RecentMessagesParams) 
 	return items, nil
 }
 
+const setMessageAttachments = `-- name: SetMessageAttachments :exec
+UPDATE messages SET attachments_json = ? WHERE id = ?
+`
+
+type SetMessageAttachmentsParams struct {
+	AttachmentsJson string
+	ID              int64
+}
+
+func (q *Queries) SetMessageAttachments(ctx context.Context, arg SetMessageAttachmentsParams) error {
+	_, err := q.db.ExecContext(ctx, setMessageAttachments, arg.AttachmentsJson, arg.ID)
+	return err
+}
+
 const setSetting = `-- name: SetSetting :exec
 INSERT INTO household_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)
 ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_by = excluded.updated_by,

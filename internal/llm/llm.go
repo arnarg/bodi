@@ -39,12 +39,21 @@ type Message struct {
 	// Images go with a RoleUser message's text (needs a vision model).
 	// Never serialized: transcripts stored in the database stay small.
 	Images []Image `json:"-"`
+	// Audio goes with a RoleUser message's text (needs a model with audio
+	// input). Never serialized, like Images.
+	Audio []Audio `json:"-"`
 }
 
 // Image is an inline image.
 type Image struct {
 	MIMEType string // image/jpeg, image/png, image/webp or image/gif
 	Data     []byte
+}
+
+// Audio is an inline audio clip.
+type Audio struct {
+	Format string // input_audio format: aac, m4a, mp3, ogg, wav, flac, aiff
+	Data   []byte
 }
 
 // ToolSchema describes one tool.
@@ -153,7 +162,7 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 		case RoleSystem:
 			out = append(out, openai.SystemMessage(m.Content))
 		case RoleUser:
-			if len(m.Images) == 0 {
+			if len(m.Images) == 0 && len(m.Audio) == 0 {
 				out = append(out, openai.UserMessage(m.Content))
 				continue
 			}
@@ -161,6 +170,13 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 			for _, img := range m.Images {
 				parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
 					URL: "data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+				}))
+			}
+			for _, a := range m.Audio {
+				// The SDK documents only wav and mp3 (OpenAI's own limit);
+				// OpenRouter passes any format the provider takes.
+				parts = append(parts, openai.InputAudioContentPart(openai.ChatCompletionContentPartInputAudioInputAudioParam{
+					Data: base64.StdEncoding.EncodeToString(a.Data), Format: a.Format,
 				}))
 			}
 			out = append(out, openai.UserMessage(parts))

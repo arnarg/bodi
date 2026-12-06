@@ -38,11 +38,14 @@ type Bot struct {
 	// Reactors maps module name → handler for reactions to its notices.
 	Reactors map[string]module.ReactionHandler
 	// Readers maps module name → handler for read receipts of its notices.
-	Readers  map[string]module.ReadHandler
-	BotName  string
-	Location *time.Location
-	Log      *slog.Logger
-	Now      func() time.Time
+	Readers map[string]module.ReadHandler
+	// TranscribeModel turns voice messages into text (llm.transcribe_model);
+	// empty leaves them described as [voice message].
+	TranscribeModel string
+	BotName         string
+	Location        *time.Location
+	Log             *slog.Logger
+	Now             func() time.Time
 
 	mu        sync.Mutex
 	ctx       context.Context

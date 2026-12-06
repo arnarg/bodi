@@ -8,7 +8,7 @@
 //	/dm                 toggle between the current group and a direct chat
 //	/reply <n> <text>   quote-reply to message #n
 //	/react <n> <emoji>  react to message #n
-//	/attach <path> [caption]  send a file (an image the model can see)
+//	/attach <path> [caption]  send a file (images and voice messages reach the model)
 //	/help               show this help
 package console
 
@@ -207,7 +207,7 @@ func (t *Transport) parse(line string) (chat.Message, bool) {
 		}
 		msg.Text = strings.TrimSpace(caption)
 		msg.Attachments = []chat.Attachment{{
-			ID: abs, ContentType: mime.TypeByExtension(strings.ToLower(filepath.Ext(abs))), Filename: filepath.Base(abs), Size: fi.Size(),
+			ID: abs, ContentType: contentType(abs), Filename: filepath.Base(abs), Size: fi.Size(),
 		}}
 	default:
 		msg.Text = line
@@ -257,6 +257,21 @@ func (t *Transport) React(_ context.Context, _ chat.Conversation, target chat.Me
 }
 
 func (t *Transport) Typing(context.Context, chat.Conversation, bool) error { return nil }
+
+// audioTypes cover voice message files; Go's built-in MIME table has none
+// and /etc/mime.types may be missing.
+var audioTypes = map[string]string{
+	".aac": "audio/aac", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+	".opus": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac",
+}
+
+func contentType(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ct, ok := audioTypes[ext]; ok {
+		return ct
+	}
+	return mime.TypeByExtension(ext)
+}
 
 // GetAttachment reads an /attach'ed file; its id is the file's path.
 func (t *Transport) GetAttachment(_ context.Context, _ chat.Conversation, id string) ([]byte, error) {

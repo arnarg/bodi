@@ -64,6 +64,9 @@ WHERE transport = sqlc.arg(transport) AND conversation_id = sqlc.arg(conversatio
 ORDER BY id DESC
 LIMIT sqlc.arg(limit);
 
+-- name: SetMessageAttachments :exec
+UPDATE messages SET attachments_json = ? WHERE id = ?;
+
 -- name: GetMessageByRef :one
 SELECT * FROM messages
 WHERE transport = ? AND conversation_id = ? AND author_id = ? AND sent_ts = ?;

@@ -54,6 +54,15 @@
 | History attaches the newest `images` (profile, default 4) images; the rest and other files are described in `[brackets]` | ✅ | Images are re-fetched every run and never stored in `agent_runs` |
 | Tried against a real vision model and Signal | ⏳ | A model without image input makes runs fail: set `images: 0` on its profile |
 
+## 2026-12-06: voice messages ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `llm.Message.Audio` → `input_audio` content parts | ✅ | The SDK documents only wav/mp3 but sends any format; OpenRouter's chat completions pass `aac`, `m4a`, `ogg`, … to the provider |
+| Voice messages transcribed once by `llm.transcribe_model`; transcript kept in `attachments_json` | ✅ | Recorded as `transcribe` agent runs; failures are retried next run; 8 MB cap. Quotes of a voice message quote its transcript |
+| Console `/attach` knows audio extensions | ✅ | Go's built-in MIME table has none |
+| Tried against a real audio model and Signal voice notes | ⏳ | Check the content type Signal Android/iOS voice notes arrive with (expected `audio/aac`) and Icelandic transcription quality |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

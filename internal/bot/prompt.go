@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/arnarg/bodi/internal/agent"
@@ -47,6 +48,9 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 	sb.WriteString("- Transcript format: other people's messages are \"Name: text\"; reactions and attachments are in [brackets].\n")
 	if p.Images > 0 {
 		sb.WriteString("- Photos people send are attached to their messages; only the newest few are, older ones say (not shown).\n")
+	}
+	if b.canTranscribe() {
+		sb.WriteString("- [voice message] is followed by an automatic transcript of what they said; it may mishear names.\n")
 	}
 	sb.WriteString("- This is a phone chat: keep replies short, plain text, no markdown tables or headings.\n")
 	if len(p.Tools.Tools()) > 0 {
@@ -119,13 +123,24 @@ func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Convers
 	// Walk newest first so the image budget goes to the latest images.
 	images := make([][]llm.Image, len(logged))
 	notes := make([][]string, len(logged))
+	said := make([][]string, len(logged)) // voice message transcripts
 	budget := p.Images
 	for i := len(logged) - 1; i >= 0; i-- {
 		m := logged[i]
 		if m.Outgoing {
 			continue
 		}
-		for _, a := range m.Attachments {
+		for j, a := range m.Attachments {
+			if a.AudioFormat() != "" {
+				// Transcribed in place: byTS shares the slice, so quotes of
+				// this message see the transcript too.
+				note, text := b.voiceMessage(ctx, p, conv, m, j)
+				notes[i] = append(notes[i], note)
+				if text != "" {
+					said[i] = append(said[i], text)
+				}
+				continue
+			}
 			img, note := b.loadAttachment(ctx, conv, a, &budget)
 			if img != nil {
 				images[i] = append(images[i], *img)
@@ -164,7 +179,9 @@ func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Convers
 			if len(notes[i]) == 0 && m.Kind == "attachment" {
 				prefix = append(prefix, "[sent an attachment]") // logged before attachment details were kept
 			}
-			text = strings.TrimSpace(m.AuthorName + ": " + strings.Join(append(prefix, m.Body), " "))
+			parts := append(prefix, m.Body)
+			parts = slices.DeleteFunc(append(parts, said[i]...), func(s string) bool { return s == "" })
+			text = m.AuthorName + ": " + strings.Join(parts, " ")
 		}
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: text, Images: images[i]})
 	}
@@ -200,8 +217,14 @@ func (b *Bot) loadAttachment(ctx context.Context, conv chat.Conversation, a chat
 // attachment-only messages.
 func describeBody(m store.LoggedMessage) string {
 	if m.Body == "" && len(m.Attachments) > 0 {
-		if m.Attachments[0].IsImage() {
+		a := m.Attachments[0]
+		switch {
+		case a.IsImage():
 			return "[photo]"
+		case a.Transcript != "":
+			return a.Transcript
+		case a.AudioFormat() != "":
+			return "[voice message]"
 		}
 		return "[file]"
 	}

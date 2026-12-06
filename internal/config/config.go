@@ -64,6 +64,10 @@ type LLM struct {
 	// Model is the default chat model for profiles that don't set one
 	// (OpenRouter ids are "vendor/model").
 	Model string `yaml:"model"`
+	// TranscribeModel transcribes voice messages (once; the transcript is
+	// kept in the message log). It needs audio input, e.g.
+	// google/gemini-2.5-flash. Empty: voice messages are only described.
+	TranscribeModel string `yaml:"transcribe_model"`
 }
 
 type Chat struct {

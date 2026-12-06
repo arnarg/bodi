@@ -410,3 +410,89 @@ func TestReadReceiptsReachOnlyTheNoticeModule(t *testing.T) {
 		t.Fatalf("logged %d messages", n)
 	}
 }
+
+func TestVoiceMessagesAreTranscribedOnce(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	voice := func(ts int64, id string) chat.Message {
+		m := msg(g, "u-arnar", ts, "", false)
+		m.Attachments = []chat.Attachment{{ID: id, ContentType: "audio/aac", Size: 3}}
+		return m
+	}
+	ask := msg(g, "u-ally", 3, "@bodi what did he say?", true)
+	ask.ReplyTo = &chat.MessageRef{AuthorID: "u-arnar", Timestamp: 1}
+	tr := &scripted{
+		msgs:  []chat.Message{voice(1, "v1"), voice(2, "gone"), ask},
+		files: map[string][]byte{"v1": []byte("aac")},
+	}
+	var transcribed int
+	model := &fake.Model{Func: func(model string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
+		if model != "stt" {
+			return &llm.Response{Content: "pizza"}, nil
+		}
+		transcribed++
+		if a := msgs[1].Audio; len(a) != 1 || a[0].Format != "aac" || string(a[0].Data) != "aac" {
+			t.Errorf("transcription audio = %+v", a)
+		}
+		return &llm.Response{Content: " Let's have pizza tonight.\n", Usage: llm.Usage{TokensIn: 7}}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, Model: "chat"})
+	b.TranscribeModel = "stt"
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	call := model.LastCall()
+	if call.Model != "chat" || !strings.Contains(call.Messages[0].Content, "[voice message] is followed by") {
+		t.Fatalf("last call = %s, system prompt %q", call.Model, call.Messages[0].Content)
+	}
+	want := []string{
+		"Arnar: [voice message] Let's have pizza tonight.",
+		"Arnar: [sent a voice message (couldn't transcribe it)]", // retried next run
+		`Ally: [replying to Arnar's message "Let's have pizza tonight."] @bodi what did he say?`,
+	}
+	hist := call.Messages[1:]
+	if len(hist) != len(want) {
+		t.Fatalf("history has %d messages, want %d", len(hist), len(want))
+	}
+	for i, w := range want {
+		if hist[i].Content != w || len(hist[i].Audio) != 0 {
+			t.Errorf("message %d = %q (audio %d), want %q", i, hist[i].Content, len(hist[i].Audio), w)
+		}
+	}
+	var kind, transcript string
+	var tokens int
+	if err := b.Store.DB().QueryRow(`SELECT kind, transcript_json, tokens_in FROM agent_runs WHERE kind = 'transcribe'`).Scan(&kind, &transcript, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if transcript != `"Let's have pizza tonight."` || tokens != 7 {
+		t.Errorf("transcribe run: %s, %d tokens", transcript, tokens)
+	}
+
+	// The transcript is kept: the next run doesn't transcribe again.
+	p := b.Router.Profiles()[0]
+	if _, err := b.history(context.Background(), p, g, 1<<40); err != nil {
+		t.Fatal(err)
+	}
+	if transcribed != 1 {
+		t.Errorf("transcribed %d times, want 1", transcribed)
+	}
+}
+
+func TestVoiceMessagesWithoutTranscribeModel(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	m := msg(g, "u-arnar", 1, "@bodi listen", true)
+	m.Attachments = []chat.Attachment{{ID: "v1", ContentType: "audio/aac"}}
+	tr := &scripted{msgs: []chat.Message{m}, files: map[string][]byte{"v1": []byte("aac")}}
+	model := &fake.Model{Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+		return &llm.Response{Content: "sorry"}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}})
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.Calls) != 1 {
+		t.Fatalf("model calls = %d, want 1", len(model.Calls))
+	}
+	if got := model.LastCall().Messages[1].Content; got != "Arnar: [sent a voice message (you can't listen to it)] @bodi listen" {
+		t.Errorf("history = %q", got)
+	}
+}

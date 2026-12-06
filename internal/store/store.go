@@ -268,6 +268,16 @@ func (s *Store) RecordMessage(ctx context.Context, m MessageRecord) (id int64, f
 	return id, err == nil, err
 }
 
+// SetAttachments replaces a logged message's attachments (to keep a
+// voice message's transcript).
+func (s *Store) SetAttachments(ctx context.Context, id int64, atts []chat.Attachment) error {
+	b, err := json.Marshal(atts)
+	if err != nil {
+		return err
+	}
+	return s.q.SetMessageAttachments(ctx, queries.SetMessageAttachmentsParams{AttachmentsJson: string(b), ID: id})
+}
+
 // LoggedMessage is a message read back from the log.
 type LoggedMessage struct {
 	ID          int64
