@@ -28,6 +28,7 @@ import (
 	"github.com/arnarg/bodi/internal/modules/meals"
 	"github.com/arnarg/bodi/internal/modules/notes"
 	"github.com/arnarg/bodi/internal/modules/people"
+	"github.com/arnarg/bodi/internal/modules/reminders"
 	"github.com/arnarg/bodi/internal/profile"
 	"github.com/arnarg/bodi/internal/sched"
 	"github.com/arnarg/bodi/internal/store"
@@ -36,9 +37,10 @@ import (
 // Factories lists every module bodi can run. "people" is always enabled;
 // the rest are enabled by a section under `modules:`.
 var Factories = map[string]module.Factory{
-	"people": people.New,
-	"notes":  notes.New,
-	"meals":  meals.New,
+	"people":    people.New,
+	"notes":     notes.New,
+	"meals":     meals.New,
+	"reminders": reminders.New,
 }
 
 // alwaysOn modules need no config section.
@@ -141,6 +143,9 @@ func (a *App) init(ctx context.Context, opts Options) error {
 			Config: cfg, DB: a.DB, Store: a.Store, LLM: a.LLM, Location: cfg.Location(),
 			Log:  a.Log.With("module", name),
 			Post: func(ctx context.Context, text string) error { return a.Bot.Post(ctx, name, text) },
+			Notify: func(ctx context.Context, conv string, personID int64, text string) error {
+				return a.Bot.Notify(ctx, name, conv, personID, text)
+			},
 		}
 		m, err := Factories[name](ctx, deps, &node)
 		if err != nil {

@@ -18,6 +18,14 @@
 | `bodi check`, `tools`, `job`, `signal-cli` commands | ✅ | |
 | Docs | ✅ | |
 
+## 2026-12-06: reminders ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `module.Notifier` / `Bot.Notify`: post to one person's conversation, checked by core | ✅ | Bound to a profile using the module, and the person has written there |
+| `reminders` module: add, list, update (snooze), cancel; `reminders.dispatch` every 20 s | ✅ | One-off and repeating (minutes … years, weekdays); DST and month-end handled; late catch-up sends once |
+| Tried against a real model and Signal | ⏳ | Watch whether the model's `at` times are right; the tool echoes them back |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

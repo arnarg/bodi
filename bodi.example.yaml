@@ -48,11 +48,13 @@ profiles:
   - name: assistant
     conversations: ["dm:*"]
     prompt_file: prompts/assistant.md
-    tools: ["notes.*", "people.*", "meals.search_recipes", "meals.get_recipe"]
+    tools: ["notes.*", "people.*", "reminders.*", "meals.search_recipes", "meals.get_recipe"]
 
 # A module is enabled when its section is present (empty is fine).
 modules:
   notes:
+  reminders:
+    max_per_person: 100 # default
   meals:
     diet: vegetarian # seeded once; can be changed from chat (meals.set_diet)
     classify_model: "" # e.g. a cheap model id; empty disables ingredient labelling

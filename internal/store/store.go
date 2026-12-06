@@ -157,6 +157,25 @@ func (s *Store) Persons(ctx context.Context) ([]domain.Person, error) {
 	return out, nil
 }
 
+// PersonByID returns the member with the id, or (zero, false).
+func (s *Store) PersonByID(ctx context.Context, id int64) (domain.Person, bool, error) {
+	persons, err := s.Persons(ctx)
+	if err != nil {
+		return domain.Person{}, false, err
+	}
+	for _, p := range persons {
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	return domain.Person{}, false, nil
+}
+
+// PersonSpokeIn reports whether the person has written in a conversation.
+func (s *Store) PersonSpokeIn(ctx context.Context, transport, conversationID string, personID int64) (bool, error) {
+	return s.q.PersonSpokeIn(ctx, queries.PersonSpokeInParams{Transport: transport, ConversationID: conversationID, PersonID: &personID})
+}
+
 // PersonByChatID returns the member with the transport identity, or
 // (zero, false) if none matches.
 func (s *Store) PersonByChatID(ctx context.Context, chatID string) (domain.Person, bool, error) {

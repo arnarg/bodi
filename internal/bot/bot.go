@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -275,6 +276,40 @@ func (b *Bot) Post(ctx context.Context, moduleName, text string) error {
 		return fmt.Errorf("module %s is not used by any profile bound to a group", moduleName)
 	}
 	return errors.Join(errs...)
+}
+
+// Notify sends text to one conversation on behalf of a person, for
+// module. It enforces module.Notifier's rules: the conversation must be
+// bound to a profile that uses the module, and the person must have
+// written there (so a direct chat is always the person's own).
+func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, personID int64, text string) error {
+	person, ok, err := b.Store.PersonByID(ctx, personID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("person %d: %w", personID, module.ErrNotAllowed)
+	}
+	var conv chat.Conversation
+	if g, ok := strings.CutPrefix(conversationID, chat.GroupPrefix); ok {
+		conv = chat.GroupConversation(g)
+	} else if peer, ok := strings.CutPrefix(conversationID, chat.DirectPrefix); ok {
+		conv = chat.DirectConversation(peer)
+	} else {
+		return fmt.Errorf("conversation %q: %w", conversationID, module.ErrNotAllowed)
+	}
+	p := b.Router.Route(conv, &person)
+	if p == nil || !slices.Contains(p.Tools.Modules(), moduleName) {
+		return fmt.Errorf("module %s in %s: %w", moduleName, conversationID, module.ErrNotAllowed)
+	}
+	spoke, err := b.Store.PersonSpokeIn(ctx, b.Transport.Name(), conv.ID, person.ID)
+	if err != nil {
+		return err
+	}
+	if !spoke {
+		return fmt.Errorf("%s has never written in %s: %w", person.Name, conversationID, module.ErrNotAllowed)
+	}
+	return b.send(ctx, p, conv, text, nil)
 }
 
 func (b *Bot) refuseStranger(ctx context.Context, m chat.Message) error {

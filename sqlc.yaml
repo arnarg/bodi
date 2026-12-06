@@ -24,3 +24,11 @@ sql:
         package: "notesdb"
         out: "internal/modules/notes/notesdb"
         emit_pointers_for_null_types: true
+  - engine: "sqlite"
+    schema: ["internal/database/migrations", "internal/modules/reminders/migrations"]
+    queries: "internal/modules/reminders/query.sql"
+    gen:
+      go:
+        package: "remindersdb"
+        out: "internal/modules/reminders/remindersdb"
+        emit_pointers_for_null_types: true

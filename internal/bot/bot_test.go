@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/arnarg/bodi/internal/database"
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/llm/fake"
+	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/profile"
 	"github.com/arnarg/bodi/internal/store"
 )
@@ -183,6 +185,56 @@ func TestReplyPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(tr.sent) != 1 || tr.sent[0].Text != "Sure!" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+}
+
+func TestNotifyOnlyWhereAllowed(t *testing.T) {
+	ctx := context.Background()
+	tr := &scripted{}
+	b := newBot(t, tr, &fake.Model{},
+		config.Profile{Name: "assistant", Conversations: []string{"dm:*"}, Tools: []string{"x.*"}},
+		config.Profile{Name: "family", Conversations: []string{"group:g1"}})
+	arnar, _, _ := b.Store.PersonByName(ctx, "Arnar")
+	dm := chat.DirectConversation("u-arnar")
+
+	// Arnar has never written in the chat: refused.
+	if err := b.Notify(ctx, "x", dm.ID, arnar.ID, "hi"); !errors.Is(err, module.ErrNotAllowed) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := b.Handle(ctx, msg(dm, "u-arnar", 1, "hello", false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ hi"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 1 || tr.sent[0].Conversation.ID != dm.ID || tr.sent[0].Text != "⏰ hi" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+	// The notification is in the log, so the next run sees it as context.
+	var n int
+	_ = b.Store.DB().QueryRow(`SELECT COUNT(*) FROM messages WHERE direction = 'out' AND body = '⏰ hi'`).Scan(&n)
+	if n != 1 {
+		t.Fatal("notification not logged")
+	}
+
+	for name, call := range map[string]func() error{
+		"module the profile doesn't use": func() error { return b.Notify(ctx, "other", dm.ID, arnar.ID, "x") },
+		"group whose profile lacks the module": func() error {
+			return b.Notify(ctx, "x", "group:g1", arnar.ID, "x")
+		},
+		"someone else's direct chat": func() error {
+			ally, _, _ := b.Store.PersonByName(ctx, "Ally")
+			return b.Notify(ctx, "x", dm.ID, ally.ID, "x")
+		},
+		"unknown person":         func() error { return b.Notify(ctx, "x", dm.ID, 999, "x") },
+		"malformed conversation": func() error { return b.Notify(ctx, "x", "u-arnar", arnar.ID, "x") },
+	} {
+		if err := call(); !errors.Is(err, module.ErrNotAllowed) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if len(tr.sent) != 1 {
 		t.Fatalf("sent = %+v", tr.sent)
 	}
 }

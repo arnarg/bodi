@@ -35,7 +35,8 @@ Status: 2026-11-20, first implementation. How it is built is in
 - Third-party or untrusted feature code.
 - Features written in other languages or deployed separately.
 - Starting conversations with arbitrary people. Modules may only post to
-  their own group conversations (§6.3).
+  their own group conversations, or notify a person in a conversation
+  they already use with that module (§6.3).
 
 ---
 
@@ -99,7 +100,7 @@ and Signal state that isn't encrypted at rest (§8).
 │           history (message log) → model ⇄ tools (profile's allowlist)     │
 │        │                                                                  │
 │        ▼                                                                  │
-│  modules ── people · notes · meals (…)   tools, jobs, prompt context      │
+│  modules ── people · notes · meals · reminders   tools, jobs, prompt ctx  │
 │                                                                           │
 │  core store: persons, household settings, message log, agent runs        │
 │  sched: module jobs (interval or daily HH:MM)                             │
@@ -260,10 +261,20 @@ can be added or removed without renumbering anything.
 
 ### 6.3 Posting
 
-A module may post unprompted (e.g. a weekly plan) only through its
-`Poster`. This sends to the **groups** bound to profiles that use the
-module, never to direct chats or arbitrary recipients. So "only reply in
-your own conversations" holds for scheduled messages too.
+A module may post unprompted in two ways, so "only reply in your own
+conversations" holds for scheduled messages too:
+
+- **`Poster`** (e.g. a weekly plan) sends to the **groups** bound to
+  profiles that use the module, never to direct chats or arbitrary
+  recipients.
+- **`Notifier`** (e.g. a reminder) sends to **one conversation on behalf
+  of one person**. Core delivers only when that conversation is bound to a
+  profile using the module and the person has written there before.
+  Otherwise it returns `module.ErrNotAllowed`. So a direct chat can only
+  be the person's own. Modules take the conversation id from `agent.Env`,
+  never from model input.
+
+Both write to the message log, so later runs see what was posted.
 
 ### 6.4 Current modules
 
@@ -272,6 +283,7 @@ your own conversations" holds for scheduled messages too.
 | `people` (always on) | `people.list`, `people.whoami` | – | [modules/people.md](modules/people.md) |
 | `notes` | `notes.remember` ✎, `notes.list`, `notes.forget` ✎ | – | [modules/notes.md](modules/notes.md) |
 | `meals` | `meals.status`, `meals.search_recipes`, `meals.get_recipe`, `meals.set_diet` ✎ | `meals.sync` | [modules/meals.md](modules/meals.md), [spec](modules/meals-spec.md) |
+| `reminders` | `reminders.add` ✎, `reminders.list`, `reminders.update` ✎, `reminders.cancel` ✎ | `reminders.dispatch` | [modules/reminders.md](modules/reminders.md) |
 
 ✎ = mutates state.
 

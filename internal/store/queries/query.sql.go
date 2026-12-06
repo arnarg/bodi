@@ -356,6 +356,28 @@ func (q *Queries) ListPersons(ctx context.Context) ([]Person, error) {
 	return items, nil
 }
 
+const personSpokeIn = `-- name: PersonSpokeIn :one
+SELECT EXISTS (
+  SELECT 1 FROM messages
+  WHERE transport = ? AND conversation_id = ? AND person_id = ? AND direction = 'in'
+) AS spoke
+`
+
+type PersonSpokeInParams struct {
+	Transport      string
+	ConversationID string
+	PersonID       *int64
+}
+
+// Whether a person has written in a conversation (proof that a module may
+// notify them there).
+func (q *Queries) PersonSpokeIn(ctx context.Context, arg PersonSpokeInParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, personSpokeIn, arg.Transport, arg.ConversationID, arg.PersonID)
+	var spoke bool
+	err := row.Scan(&spoke)
+	return spoke, err
+}
+
 const recentMessages = `-- name: RecentMessages :many
 SELECT id, transport, conversation_id, author_id, sent_ts, direction, person_id, author_name, kind, body, reply_to_author, reply_to_ts, reaction_emoji, reaction_target_author, reaction_target_ts, reaction_removed, attachments_json, mentions_bot, profile, created_at FROM messages
 WHERE transport = ?1 AND conversation_id = ?2

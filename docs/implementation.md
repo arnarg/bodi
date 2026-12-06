@@ -17,7 +17,7 @@ internal/
                                (bot.go); system prompt and history rendering (prompt.go)
   agent/                       tool registry, allowlisted Toolset (tool.go), the run loop (agent.go)
   profile/                     config.Profile → Profile (toolset resolved), conversation → profile Router
-  module/                      Module / Prompter / Checker / Factory / Deps / Poster contract
+  module/                      Module / Prompter / Checker / Factory / Deps / Poster / Notifier contract
   sched/                       interval and daily jobs; outcomes stored as sync_state "job.<name>"
   config/                      YAML config, defaults, validation, selectors, secrets from env
   store/ (+ queries/)          core persistence: persons, household_settings, messages, agent_runs, sync_state
@@ -27,6 +27,7 @@ internal/
   modules/
     people/                    read-only household tools
     notes/ (+ notesdb/, migrations/)    per-person notes
+    reminders/ (+ remindersdb/, migrations/)  per-person reminders, recurrence, dispatch job
     meals/                     module (meals.go), safety verdict (safety.go)
       norish/                  norish REST + internal tRPC client, rate limiter (from mealer)
       mirror/                  sync norish → local mirror, drive labelling (from mealer)
@@ -109,10 +110,12 @@ keys on).
 | `agent_runs` | core | kind (`chat`, `classify_ingredients`, …), profile, conversation, transcript JSON, tokens, duration |
 | `sync_state` | core | key/value: job outcomes (`job.meals.sync`), cursors |
 | `notes` | notes | `person_id` FK, `profile` provenance |
+| `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status` |
 | `mirror_recipes`, `mirror_recipe_ingredients`, `mirror_fts`, `ingredient_labels` | meals | derived from norish; safe to rebuild |
 
 Migrations: `internal/database/migrations` (core, table `goose_db_version`),
-`internal/modules/notes/migrations` (`goose_notes`) and
+`internal/modules/notes/migrations` (`goose_notes`),
+`internal/modules/reminders/migrations` (`goose_reminders`) and
 `internal/modules/meals/mealstore/migrations` (`goose_meals`). Queries are
 written for sqlc (`sqlc.yaml` has one entry per package), and the
 generated code is committed. After changing a migration or a `query.sql`,
@@ -178,7 +181,8 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
    - use `env.Person` for anything person-scoped.
 3. Optionally implement `Prompter` (context for profiles using the
    module) and `Checker` (for `bodi check`). Return `Jobs()` named
-   `<name>.<job>`. Post with `deps.Post`.
+   `<name>.<job>`. Post to the module's groups with `deps.Post`, or to
+   one person's conversation with `deps.Notify` (design §6.3).
 4. Register the factory in `app.Factories`. If it has sqlc queries, add an
    entry to `sqlc.yaml`.
 5. Enable it under `modules:` and allow its tools in a profile. Check the

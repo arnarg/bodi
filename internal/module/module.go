@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -55,6 +56,18 @@ type Check struct {
 // can't address arbitrary chats.
 type Poster func(ctx context.Context, text string) error
 
+// Notifier sends text to one conversation, unprompted, on behalf of a
+// person (e.g. a reminder they set). Core only delivers when the
+// conversation is bound to a profile that allows one of the module's tools
+// and the person has written there before; otherwise it returns an error
+// wrapping ErrNotAllowed. Modules should only pass conversation ids they
+// got from agent.Env, never from model input.
+type Notifier func(ctx context.Context, conversationID string, personID int64, text string) error
+
+// ErrNotAllowed is returned by a Notifier for a conversation the module
+// may not post to. Retrying won't help.
+var ErrNotAllowed = errors.New("not allowed to post there")
+
 // Deps is what core hands a module.
 type Deps struct {
 	Config   *config.Config
@@ -63,7 +76,8 @@ type Deps struct {
 	LLM      llm.Model // nil when no LLM key is configured
 	Location *time.Location
 	Log      *slog.Logger
-	Post     Poster // valid once the bot is running
+	Post     Poster   // valid once the bot is running
+	Notify   Notifier // valid once the bot is running
 }
 
 // Factory builds a module from its config section (nil when the section

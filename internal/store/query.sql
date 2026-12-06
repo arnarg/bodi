@@ -75,3 +75,11 @@ INSERT INTO agent_runs (kind, profile, conversation_id, trigger, model, input_su
   tokens_in, tokens_out, duration_ms, outcome, error, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
+
+-- Whether a person has written in a conversation (proof that a module may
+-- notify them there).
+-- name: PersonSpokeIn :one
+SELECT EXISTS (
+  SELECT 1 FROM messages
+  WHERE transport = ? AND conversation_id = ? AND person_id = ? AND direction = 'in'
+) AS spoke;
