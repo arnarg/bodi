@@ -68,6 +68,8 @@ func fakeSignalCLI() {
 			fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%d,"result":[{"number":%q,"uuid":%q,"isRegistered":true}]}`+"\n", req.ID, botNumber, botUUID)
 		case "send":
 			fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%d,"result":{"timestamp":555}}`+"\n", req.ID)
+		case "getAttachment":
+			fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%d,"result":{"data":"aW1n"}}`+"\n", req.ID)
 		case "sendTyping":
 			fmt.Fprintf(out, `{"jsonrpc":"2.0","id":%d,"error":{"code":-1,"message":"nope"}}`+"\n", req.ID)
 		default:
@@ -222,6 +224,28 @@ func TestRPCErrorsAndUnknownConversation(t *testing.T) {
 	}
 	if _, err := tr.Send(ctx, chat.Outgoing{Conversation: chat.Conversation{ID: "weird"}}); err == nil {
 		t.Fatal("want error for unknown conversation")
+	}
+}
+
+func TestGetAttachment(t *testing.T) {
+	f, opts := newFake(t, []string{
+		groupMsg(1, "u-arnar", "", `,"attachments":[{"contentType":"image/jpeg","filename":null,"id":"abc.jpg","size":3}]`),
+	}, 0)
+	tr := New(opts)
+	got := collect(t, tr, 1)
+	want := chat.Attachment{ID: "abc.jpg", ContentType: "image/jpeg", Size: 3}
+	if len(got[0].Attachments) != 1 || got[0].Attachments[0] != want || !want.IsImage() {
+		t.Fatalf("attachments = %+v", got[0].Attachments)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go tr.Receive(ctx, func(context.Context, chat.Message) error { return nil })
+	data, err := tr.GetAttachment(ctx, got[0].Conversation, "abc.jpg")
+	if err != nil || string(data) != "img" {
+		t.Fatalf("GetAttachment = %q, %v", data, err)
+	}
+	if lines := f.lines(); !strings.Contains(strings.Join(lines, "\n"), `getAttachment {"groupId":"`+groupID+`","id":"abc.jpg"}`) {
+		t.Errorf("requests = %q", lines)
 	}
 }
 

@@ -70,6 +70,15 @@ type Attachment struct {
 	Size        int64  `json:"size,omitempty"`
 }
 
+// imageTypes are the image formats vision models accept.
+var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
+
+// IsImage reports whether the attachment is an image a vision model can read.
+func (a Attachment) IsImage() bool {
+	ct, _, _ := strings.Cut(a.ContentType, ";")
+	return imageTypes[strings.ToLower(strings.TrimSpace(ct))]
+}
+
 // Message is one incoming message.
 type Message struct {
 	Conversation Conversation
@@ -110,6 +119,8 @@ type Transport interface {
 	Send(ctx context.Context, m Outgoing) (MessageRef, error)
 	// React adds an emoji reaction to target.
 	React(ctx context.Context, conv Conversation, target MessageRef, emoji string) error
+	// GetAttachment returns the content of attachment id received in conv.
+	GetAttachment(ctx context.Context, conv Conversation, id string) ([]byte, error)
 	// Typing shows or clears the typing indicator.
 	Typing(ctx context.Context, conv Conversation, on bool) error
 	// Self is the bot's own identity in this transport.

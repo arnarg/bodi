@@ -44,6 +44,7 @@ profiles:
     prompt_file: prompts/meals.md
     tools: ["meals.*", "people.list"]
     reply: addressed # addressed | always | auto
+    # images: 4 # newest photos the model sees per run; 0 if the model has no image input
 
   - name: assistant
     conversations: ["dm:*"]

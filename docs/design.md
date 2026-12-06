@@ -391,9 +391,9 @@ names can't contain dots.
 - Read receipts: signal-cli sends delivery receipts. Should bodi also send
   read receipts for messages it handled (`--send-read-receipts`, or per
   message)?
-- Attachments: signal-cli downloads them into its data directory. The
-  meals spec wants photos of recipes (§5.7 there), which needs a
-  `GetAttachment` on the transport and a vision model.
+- Attachments: images reach the model (`GetAttachment`, profile
+  `images`). The meals spec's recipe photos (§5.7 there) still need a
+  tool that turns a photo into a norish import.
 - Polls (`sendPollCreate`, signal-cli ≥ 0.13.23): add to `chat.Transport`
   when the meals planner needs them.
 - Message retention: the log grows forever. Add a per-profile retention

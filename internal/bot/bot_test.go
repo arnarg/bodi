@@ -29,6 +29,7 @@ type scripted struct {
 	mu    sync.Mutex
 	sent  []chat.Outgoing
 	sends chan struct{}
+	files map[string][]byte // attachment id → content
 }
 
 func (s *scripted) Name() string      { return "test" }
@@ -58,6 +59,12 @@ func (s *scripted) React(context.Context, chat.Conversation, chat.MessageRef, st
 	return nil
 }
 func (s *scripted) Typing(context.Context, chat.Conversation, bool) error { return nil }
+func (s *scripted) GetAttachment(_ context.Context, _ chat.Conversation, id string) ([]byte, error) {
+	if b, ok := s.files[id]; ok {
+		return b, nil
+	}
+	return nil, errors.New("no such attachment")
+}
 
 func newBot(t *testing.T, tr chat.Transport, model llm.Model, profiles ...config.Profile) *Bot {
 	t.Helper()
@@ -296,5 +303,65 @@ func TestReactionsReachOnlyTheNoticeModule(t *testing.T) {
 	_ = b.Store.DB().QueryRow(`SELECT COUNT(*) FROM messages WHERE kind = 'reaction'`).Scan(&n)
 	if n != 4 {
 		t.Fatalf("logged %d reactions", n)
+	}
+}
+
+func TestHistoryShowsNewestImages(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	photo := func(ts int64, id, caption string) chat.Message {
+		m := msg(g, "u-arnar", ts, caption, false)
+		m.Attachments = []chat.Attachment{{ID: id, ContentType: "image/jpeg", Size: 3}}
+		return m
+	}
+	pdf := msg(g, "u-ally", 5, "", false)
+	pdf.Attachments = []chat.Attachment{{ID: "doc", ContentType: "application/pdf", Filename: "menu.pdf"}}
+	tr := &scripted{
+		msgs: []chat.Message{
+			photo(1, "oldest", "first"),
+			photo(2, "old", ""),
+			photo(3, "gone", "lost"),
+			pdf,
+			photo(6, "new", "@bodi what is this?"),
+		},
+		files: map[string][]byte{"oldest": []byte("x"), "old": []byte("old"), "new": []byte("new")},
+	}
+	tr.msgs[4].Addressed = true // only the last message triggers a run
+	model := &fake.Model{Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+		return &llm.Response{Content: "a cat"}, nil
+	}}
+	two := 2
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, Images: &two})
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.Calls) != 1 {
+		t.Fatalf("runs = %d, want 1", len(model.Calls))
+	}
+	call := model.LastCall()
+	if !strings.Contains(call.Messages[0].Content, "Photos people send") {
+		t.Error("system prompt doesn't mention photos")
+	}
+	want := []struct{ text, imgs string }{
+		{"Arnar: [sent a photo (not shown)] first", ""}, // budget spent on newer ones
+		{"Arnar: [sent a photo]", "old"},
+		{"Arnar: [sent a photo (couldn't load it)] lost", ""}, // a failed fetch doesn't use the budget
+		{"Ally: [sent a file: menu.pdf]", ""},
+		{"Arnar: [sent a photo] @bodi what is this?", "new"},
+	}
+	hist := call.Messages[1:]
+	if len(hist) != len(want) {
+		t.Fatalf("history has %d messages, want %d", len(hist), len(want))
+	}
+	for i, w := range want {
+		var imgs []string
+		for _, im := range hist[i].Images {
+			if im.MIMEType != "image/jpeg" {
+				t.Errorf("message %d: mime %q", i, im.MIMEType)
+			}
+			imgs = append(imgs, string(im.Data))
+		}
+		if hist[i].Content != w.text || strings.Join(imgs, ",") != w.imgs {
+			t.Errorf("message %d = %q images %v; want %q images %q", i, hist[i].Content, imgs, w.text, w.imgs)
+		}
 	}
 }

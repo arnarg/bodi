@@ -6,6 +6,7 @@ package signalcli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -409,6 +410,23 @@ func (t *Transport) React(ctx context.Context, conv chat.Conversation, tgt chat.
 	}
 	t.rememberSent(res.Timestamp)
 	return nil
+}
+
+// GetAttachment fetches a received attachment. signal-cli downloads
+// attachments on receipt and returns them base64-encoded.
+func (t *Transport) GetAttachment(ctx context.Context, conv chat.Conversation, id string) ([]byte, error) {
+	params, err := target(conv)
+	if err != nil {
+		return nil, err
+	}
+	params["id"] = id
+	var res struct {
+		Data string `json:"data"`
+	}
+	if err := t.Call(ctx, "getAttachment", params, &res); err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(res.Data)
 }
 
 func (t *Transport) Typing(ctx context.Context, conv chat.Conversation, on bool) error {

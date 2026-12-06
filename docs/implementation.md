@@ -82,7 +82,10 @@ core packages, never each other.
    - builds the system prompt (`prompt.go`) and the history: the newest
      `history` messages up to the batch's last log id, plus the bot's own
      messages, rendered as `Name: text`, `[Name reacted 👍 to Arnar's
-     message "…"]` and `[replying to your message "…"]`;
+     message "…"]` and `[replying to your message "…"]`. Attachments
+     read `[sent a photo]` or `[sent a file: menu.pdf]`; the newest
+     `images` photos are fetched with `Transport.GetAttachment` and sent
+     as image parts, older ones read `[sent a photo (not shown)]`;
    - runs the agent and records the run;
    - sends the reply (quoting the trigger if the group moved on) unless it
      is empty or `NO_REPLY`, and logs it.
@@ -134,7 +137,8 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
   keys rejected.
 - **Profile fields:** `name`, `conversations`, `prompt` | `prompt_file`
   (relative to the config file), `model` (default `llm.model`), `tools`,
-  `reply`, `history` (40), `max_steps` (8), `allow_strangers`.
+  `reply`, `history` (40), `max_steps` (8), `images` (4; 0 for models
+  without image input), `allow_strangers`.
 - **Secrets come from the environment:** `BODI_LLM_API_KEY`, and per
   module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;
   it doesn't fail startup. With no LLM key the bot answers `ping` and

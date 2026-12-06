@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/domain"
 	"github.com/arnarg/bodi/internal/store/queries"
@@ -282,6 +283,7 @@ type LoggedMessage struct {
 	TargetTS    int64
 	TargetAuth  string
 	Removed     bool
+	Attachments []chat.Attachment
 }
 
 // RecentMessages returns up to limit of the newest messages in a
@@ -344,11 +346,13 @@ func (s *Store) NoticeByRef(ctx context.Context, transport, conversationID strin
 }
 
 func toLogged(r queries.Message) LoggedMessage {
+	var att []chat.Attachment
+	_ = json.Unmarshal([]byte(r.AttachmentsJson), &att) // written by RecordMessage; '[]' when none
 	return LoggedMessage{
 		ID: r.ID, AuthorID: r.AuthorID, AuthorName: r.AuthorName, SentTS: r.SentTs, Outgoing: r.Direction == "out",
 		Kind: r.Kind, Body: r.Body, ReplyToTS: derefI(r.ReplyToTs), ReplyToAuth: deref(r.ReplyToAuthor),
 		Reaction: deref(r.ReactionEmoji), TargetTS: derefI(r.ReactionTargetTs), TargetAuth: deref(r.ReactionTargetAuthor),
-		Removed: r.ReactionRemoved != 0,
+		Removed: r.ReactionRemoved != 0, Attachments: att,
 	}
 }
 

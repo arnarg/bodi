@@ -6,6 +6,7 @@ package llm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 
@@ -35,6 +36,15 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCallID string     `json:"tool_call_id,omitempty"` // RoleTool
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // RoleAssistant
+	// Images go with a RoleUser message's text (needs a vision model).
+	// Never serialized: transcripts stored in the database stay small.
+	Images []Image `json:"-"`
+}
+
+// Image is an inline image.
+type Image struct {
+	MIMEType string // image/jpeg, image/png, image/webp or image/gif
+	Data     []byte
 }
 
 // ToolSchema describes one tool.
@@ -143,7 +153,17 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 		case RoleSystem:
 			out = append(out, openai.SystemMessage(m.Content))
 		case RoleUser:
-			out = append(out, openai.UserMessage(m.Content))
+			if len(m.Images) == 0 {
+				out = append(out, openai.UserMessage(m.Content))
+				continue
+			}
+			parts := []openai.ChatCompletionContentPartUnionParam{openai.TextContentPart(m.Content)}
+			for _, img := range m.Images {
+				parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
+					URL: "data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+				}))
+			}
+			out = append(out, openai.UserMessage(parts))
 		case RoleTool:
 			out = append(out, openai.ToolMessage(m.Content, m.ToolCallID))
 		case RoleAssistant:

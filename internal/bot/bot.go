@@ -226,7 +226,7 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 	})
 	if _, err := b.Store.RecordAgentRun(context.WithoutCancel(ctx), store.AgentRun{
 		Kind: "chat", Profile: p.Name, ConversationID: conv.ID, Trigger: fmt.Sprintf("%s@%d", tm.msg.Ref.AuthorID, tm.msg.Ref.Timestamp),
-		Model: p.Model, InputSummary: truncate(tm.msg.Text, 200), Transcript: res.Transcript,
+		Model: p.Model, InputSummary: truncate(firstNonEmpty(tm.msg.Text, attachmentSummary(tm.msg.Attachments)), 200), Transcript: res.Transcript,
 		TokensIn: res.Usage.TokensIn, TokensOut: res.Usage.TokensOut, Duration: time.Since(start), Err: runErr,
 	}); err != nil {
 		b.log().Error("record agent run", "err", err)
@@ -447,6 +447,13 @@ func toRecord(transport string, m chat.Message, pid *int64, profileName, author 
 		r.Attachments = m.Attachments
 	}
 	return r
+}
+
+func attachmentSummary(atts []chat.Attachment) string {
+	if len(atts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%d attachment(s)]", len(atts))
 }
 
 func displayName(s chat.Sender, p domain.Person, known bool) string {

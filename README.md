@@ -39,6 +39,7 @@ Console commands:
 - `/dm`: toggle a direct chat
 - `/reply <n> <text>`: quote-reply to message *n*
 - `/react <n> <emoji>`: react to message *n*
+- `/attach <path> [caption]`: send a file (images are shown to the model)
 
 `@bodi` addresses the bot in a group, and `ping` works without a model.
 

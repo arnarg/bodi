@@ -33,6 +33,7 @@ profiles:
     prompt_file: assistant.md
   - name: assistant
     conversations: ["dm:*"]
+    images: 0
 modules:
   meals: {diet: vegan}
   notes:
@@ -45,6 +46,9 @@ modules:
 	}
 	if cfg.Profiles[1].Prompt != "You help Arnar." || cfg.Profiles[0].History != 40 || cfg.Profiles[0].MaxSteps != 8 {
 		t.Errorf("profiles = %+v", cfg.Profiles)
+	}
+	if *cfg.Profiles[0].Images != 4 || *cfg.Profiles[2].Images != 0 {
+		t.Errorf("images = %d, %d; want default 4 and explicit 0", *cfg.Profiles[0].Images, *cfg.Profiles[2].Images)
 	}
 	if _, ok := cfg.Modules["notes"]; !ok {
 		t.Error("empty module section should still enable the module")

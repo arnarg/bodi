@@ -107,6 +107,10 @@ type Profile struct {
 	History   int      `default:"40" yaml:"history"`  // recent messages included per run
 	MaxSteps  int      `default:"8" yaml:"max_steps"` // model calls per run
 	Strangers bool     `yaml:"allow_strangers"`       // answer senders not in household.members
+	// Images is how many of the newest images in the history the model
+	// sees per run (the rest are described in text). 0 for models without
+	// image input. A pointer so an explicit 0 survives the defaults pass.
+	Images *int `default:"4" yaml:"images"`
 }
 
 // Load reads path (a missing file means all defaults) and validates.
@@ -244,6 +248,9 @@ func (c *Config) validate() error {
 		}
 		if p.History < 0 || p.History > 500 {
 			errs = append(errs, fmt.Errorf("profile %s: history must be 0..500", p.Name))
+		}
+		if p.Images != nil && (*p.Images < 0 || *p.Images > 16) {
+			errs = append(errs, fmt.Errorf("profile %s: images must be 0..16", p.Name))
 		}
 	}
 

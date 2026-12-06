@@ -45,6 +45,9 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 		}
 	}
 	sb.WriteString("- Transcript format: other people's messages are \"Name: text\"; reactions and attachments are in [brackets].\n")
+	if p.Images > 0 {
+		sb.WriteString("- Photos people send are attached to their messages; only the newest few are, older ones say (not shown).\n")
+	}
 	sb.WriteString("- This is a phone chat: keep replies short, plain text, no markdown tables or headings.\n")
 	if len(p.Tools.Tools()) > 0 {
 		sb.WriteString("- Use your tools for facts instead of guessing; never invent tool results.\n")
@@ -94,7 +97,13 @@ func describe(p domain.Person, env agent.Env) string {
 	return strings.Join(parts, "; ")
 }
 
-// history renders the conversation's recent log as model messages.
+// maxImageBytes caps an image sent to the model (signal-cli returns it
+// base64-encoded in one JSON-RPC line, and providers cap image size).
+const maxImageBytes = 8 << 20
+
+// history renders the conversation's recent log as model messages. The
+// newest p.Images images are attached to their messages; older ones and
+// other files are only described.
 func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Conversation, upTo int64) ([]llm.Message, error) {
 	if p.History == 0 {
 		return nil, nil
@@ -107,8 +116,25 @@ func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Convers
 	for _, m := range logged {
 		byTS[m.SentTS] = m
 	}
+	// Walk newest first so the image budget goes to the latest images.
+	images := make([][]llm.Image, len(logged))
+	notes := make([][]string, len(logged))
+	budget := p.Images
+	for i := len(logged) - 1; i >= 0; i-- {
+		m := logged[i]
+		if m.Outgoing {
+			continue
+		}
+		for _, a := range m.Attachments {
+			img, note := b.loadAttachment(ctx, conv, a, &budget)
+			if img != nil {
+				images[i] = append(images[i], *img)
+			}
+			notes[i] = append(notes[i], note)
+		}
+	}
 	out := make([]llm.Message, 0, len(logged))
-	for _, m := range logged {
+	for i, m := range logged {
 		if m.Outgoing {
 			out = append(out, llm.Message{Role: llm.RoleAssistant, Content: m.Body})
 			continue
@@ -122,22 +148,64 @@ func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Convers
 			}
 			target := "an earlier message"
 			if t, ok := byTS[m.TargetTS]; ok {
-				target = fmt.Sprintf("%s %q", whose(t), truncate(t.Body, 80))
+				target = fmt.Sprintf("%s %q", whose(t), truncate(describeBody(t), 80))
 			}
 			text = fmt.Sprintf("[%s %s %s]", m.AuthorName, verb, target)
-		case "attachment":
-			text = fmt.Sprintf("%s: [sent an attachment]", m.AuthorName)
 		default:
-			text = m.AuthorName + ": " + m.Body
+			var prefix []string
 			if m.ReplyToTS != 0 {
 				if t, ok := byTS[m.ReplyToTS]; ok {
-					text = fmt.Sprintf("%s: [replying to %s %q] %s", m.AuthorName, whose(t), truncate(t.Body, 80), m.Body)
+					prefix = append(prefix, fmt.Sprintf("[replying to %s %q]", whose(t), truncate(describeBody(t), 80)))
 				}
 			}
+			for _, n := range notes[i] {
+				prefix = append(prefix, "["+n+"]")
+			}
+			if len(notes[i]) == 0 && m.Kind == "attachment" {
+				prefix = append(prefix, "[sent an attachment]") // logged before attachment details were kept
+			}
+			text = strings.TrimSpace(m.AuthorName + ": " + strings.Join(append(prefix, m.Body), " "))
 		}
-		out = append(out, llm.Message{Role: llm.RoleUser, Content: text})
+		out = append(out, llm.Message{Role: llm.RoleUser, Content: text, Images: images[i]})
 	}
 	return out, nil
+}
+
+// loadAttachment fetches an image for the model while *budget lasts, and
+// returns the bracketed note that stands in for the attachment in text.
+func (b *Bot) loadAttachment(ctx context.Context, conv chat.Conversation, a chat.Attachment, budget *int) (*llm.Image, string) {
+	if !a.IsImage() {
+		return nil, "sent a file: " + firstNonEmpty(a.Filename, a.ContentType, "unknown type")
+	}
+	if *budget <= 0 {
+		return nil, "sent a photo (not shown)"
+	}
+	if a.Size > maxImageBytes {
+		return nil, "sent a photo (too large to show)"
+	}
+	data, err := b.Transport.GetAttachment(ctx, conv, a.ID)
+	if err != nil {
+		b.log().Warn("fetch attachment", "conversation", conv.ID, "id", a.ID, "err", err)
+		return nil, "sent a photo (couldn't load it)"
+	}
+	if len(data) > maxImageBytes {
+		return nil, "sent a photo (too large to show)"
+	}
+	*budget--
+	ct, _, _ := strings.Cut(a.ContentType, ";")
+	return &llm.Image{MIMEType: strings.ToLower(strings.TrimSpace(ct)), Data: data}, "sent a photo"
+}
+
+// describeBody is a message's text for quoting, standing in for
+// attachment-only messages.
+func describeBody(m store.LoggedMessage) string {
+	if m.Body == "" && len(m.Attachments) > 0 {
+		if m.Attachments[0].IsImage() {
+			return "[photo]"
+		}
+		return "[file]"
+	}
+	return m.Body
 }
 
 // whose describes a quoted or reacted-to message from the model's side.

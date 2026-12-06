@@ -35,6 +35,15 @@
 | Reactions against real Signal envelopes | ⏳ | Matching uses the sent timestamp (`targetSentTimestamp`); check emoji variants from phones (skin tones, ❤️ with and without U+FE0F are handled) |
 | `TestEndToEndConsole` is flaky under `go test ./...` | ⏳ | Already on main: the two DM messages are sometimes batched into one run (by design, §5.4), and the script only answers the newest |
 
+## 2026-12-06: images ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `chat.Transport.GetAttachment` (signal-cli `getAttachment`; console `/attach <path>`) | ✅ | Tested against the fake signal-cli; response shape (`{"data": base64}`) checked in the 0.14.9 jar |
+| `llm.Message.Images` → OpenAI content parts (`data:` URLs) | ✅ | |
+| History attaches the newest `images` (profile, default 4) images; the rest and other files are described in `[brackets]` | ✅ | Images are re-fetched every run and never stored in `agent_runs` |
+| Tried against a real vision model and Signal | ⏳ | A model without image input makes runs fail: set `images: 0` on its profile |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the
@@ -45,7 +54,7 @@
 3. **Meals planner, phase 1 of the spec:** slot templates, weekly plan
    proposal, commit to norish, groceries. These become new `meals.*` tools
    and jobs, with the weekly message sent through `Poster`.
-4. Transport additions as features need them: polls, attachments
-   (`getAttachment`), read receipts.
+4. Transport additions as features need them: polls, read receipts.
+   Recipe photos → norish import (meals spec §5.7) now only needs a tool.
 5. Retention for `messages` and `agent_runs`.
 6. Retire the standalone `mealer` repo once the meals module covers it.

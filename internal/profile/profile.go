@@ -23,6 +23,7 @@ type Profile struct {
 	Reply     string
 	History   int
 	MaxSteps  int
+	Images    int // newest images shown to the model per run
 	Strangers bool
 	Groups    []string // group ids bound to this profile
 }
@@ -45,7 +46,7 @@ func Build(cfg *config.Config, reg *agent.Registry) (*Router, error) {
 		}
 		p := &Profile{
 			Name: pc.Name, System: strings.TrimSpace(pc.Prompt), Model: pc.Model, Tools: ts, Reply: pc.Reply,
-			History: pc.History, MaxSteps: pc.MaxSteps, Strangers: pc.Strangers,
+			History: pc.History, MaxSteps: pc.MaxSteps, Images: deref(pc.Images), Strangers: pc.Strangers,
 		}
 		if p.Model == "" {
 			p.Model = cfg.LLM.Model
@@ -103,4 +104,11 @@ func (r *Router) UsingModule(name string) []*Profile {
 		}
 	}
 	return out
+}
+
+func deref(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

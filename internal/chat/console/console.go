@@ -8,6 +8,7 @@
 //	/dm                 toggle between the current group and a direct chat
 //	/reply <n> <text>   quote-reply to message #n
 //	/react <n> <emoji>  react to message #n
+//	/attach <path> [caption]  send a file (an image the model can see)
 //	/help               show this help
 package console
 
@@ -17,6 +18,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,7 +151,7 @@ func (t *Transport) parse(line string) (chat.Message, bool) {
 	rest = strings.TrimSpace(rest)
 	switch cmd {
 	case "/help":
-		t.printf("/as <name> · /group [<id>] · /dm · /reply <n> <text> · /react <n> <emoji>\n")
+		t.printf("/as <name> · /group [<id>] · /dm · /reply <n> <text> · /react <n> <emoji> · /attach <path> [caption]\n")
 		return chat.Message{}, false
 	case "/as":
 		if rest != "" {
@@ -190,6 +194,21 @@ func (t *Transport) parse(line string) (chat.Message, bool) {
 			msg.ReplyTo, msg.ReplyToText = &target, t.texts[n-1]
 			msg.Addressed = msg.Addressed || target.AuthorID == t.botName
 		}
+	case "/attach":
+		path, caption, _ := strings.Cut(rest, " ")
+		abs, err := filepath.Abs(path)
+		var fi os.FileInfo
+		if err == nil {
+			fi, err = os.Stat(abs)
+		}
+		if path == "" || err != nil || !fi.Mode().IsRegular() {
+			t.printf("usage: /attach <path to a file> [caption]\n")
+			return chat.Message{}, false
+		}
+		msg.Text = strings.TrimSpace(caption)
+		msg.Attachments = []chat.Attachment{{
+			ID: abs, ContentType: mime.TypeByExtension(strings.ToLower(filepath.Ext(abs))), Filename: filepath.Base(abs), Size: fi.Size(),
+		}}
 	default:
 		msg.Text = line
 	}
@@ -238,3 +257,11 @@ func (t *Transport) React(_ context.Context, _ chat.Conversation, target chat.Me
 }
 
 func (t *Transport) Typing(context.Context, chat.Conversation, bool) error { return nil }
+
+// GetAttachment reads an /attach'ed file; its id is the file's path.
+func (t *Transport) GetAttachment(_ context.Context, _ chat.Conversation, id string) ([]byte, error) {
+	if !filepath.IsAbs(id) {
+		return nil, fmt.Errorf("console: attachment %q: not a path", id)
+	}
+	return os.ReadFile(id)
+}
