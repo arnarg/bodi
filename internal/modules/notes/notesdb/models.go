@@ -59,6 +59,16 @@ type Note struct {
 	CreatedAt string
 }
 
+type Notice struct {
+	ID             int64
+	Transport      string
+	ConversationID string
+	SentTs         int64
+	Module         string
+	PersonID       int64
+	CreatedAt      string
+}
+
 type Person struct {
 	ID            int64
 	Name          string

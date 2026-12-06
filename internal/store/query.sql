@@ -83,3 +83,13 @@ SELECT EXISTS (
   SELECT 1 FROM messages
   WHERE transport = ? AND conversation_id = ? AND person_id = ? AND direction = 'in'
 ) AS spoke;
+
+-- notices ------------------------------------------------
+
+-- name: InsertNotice :one
+INSERT INTO notices (transport, conversation_id, sent_ts, module, person_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: GetNoticeByRef :one
+SELECT * FROM notices WHERE transport = ? AND conversation_id = ? AND sent_ts = ?;

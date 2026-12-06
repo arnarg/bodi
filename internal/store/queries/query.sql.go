@@ -54,6 +54,31 @@ func (q *Queries) GetMessageByRef(ctx context.Context, arg GetMessageByRefParams
 	return i, err
 }
 
+const getNoticeByRef = `-- name: GetNoticeByRef :one
+SELECT id, transport, conversation_id, sent_ts, module, person_id, created_at FROM notices WHERE transport = ? AND conversation_id = ? AND sent_ts = ?
+`
+
+type GetNoticeByRefParams struct {
+	Transport      string
+	ConversationID string
+	SentTs         int64
+}
+
+func (q *Queries) GetNoticeByRef(ctx context.Context, arg GetNoticeByRefParams) (Notice, error) {
+	row := q.db.QueryRowContext(ctx, getNoticeByRef, arg.Transport, arg.ConversationID, arg.SentTs)
+	var i Notice
+	err := row.Scan(
+		&i.ID,
+		&i.Transport,
+		&i.ConversationID,
+		&i.SentTs,
+		&i.Module,
+		&i.PersonID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPersonByChatID = `-- name: GetPersonByChatID :one
 SELECT id, name, role, birthdate, chat_id, norish_user_id, notes_text, allergies_json, diet_override, source, created_at, updated_at FROM persons WHERE chat_id = ?
 `
@@ -232,6 +257,37 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 		arg.AttachmentsJson,
 		arg.MentionsBot,
 		arg.Profile,
+		arg.CreatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertNotice = `-- name: InsertNotice :one
+
+INSERT INTO notices (transport, conversation_id, sent_ts, module, person_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertNoticeParams struct {
+	Transport      string
+	ConversationID string
+	SentTs         int64
+	Module         string
+	PersonID       int64
+	CreatedAt      string
+}
+
+// notices ------------------------------------------------
+func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertNotice,
+		arg.Transport,
+		arg.ConversationID,
+		arg.SentTs,
+		arg.Module,
+		arg.PersonID,
 		arg.CreatedAt,
 	)
 	var id int64

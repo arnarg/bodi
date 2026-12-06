@@ -28,6 +28,27 @@ func (q *Queries) CancelReminder(ctx context.Context, arg CancelReminderParams) 
 	return result.RowsAffected()
 }
 
+const clearFirings = `-- name: ClearFirings :execrows
+UPDATE firings SET next_at = NULL, next_kind = '', updated_at = ?
+WHERE next_at IS NOT NULL
+  AND reminder_id IN (SELECT r.id FROM reminders r WHERE r.person_id = ?2 AND r.id = ?3)
+`
+
+type ClearFiringsParams struct {
+	UpdatedAt  string
+	PersonID   int64
+	ReminderID int64
+}
+
+// Cancelling a reminder also drops its snoozes and follow-ups.
+func (q *Queries) ClearFirings(ctx context.Context, arg ClearFiringsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearFirings, arg.UpdatedAt, arg.PersonID, arg.ReminderID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countPending = `-- name: CountPending :one
 SELECT COUNT(*) FROM reminders WHERE person_id = ? AND status = 'pending'
 `
@@ -39,8 +60,25 @@ func (q *Queries) CountPending(ctx context.Context, personID int64) (int64, erro
 	return count, err
 }
 
+const dropFollowUps = `-- name: DropFollowUps :exec
+UPDATE firings SET next_at = NULL, next_kind = '', updated_at = ?
+WHERE reminder_id = ? AND next_kind = 'follow_up'
+`
+
+type DropFollowUpsParams struct {
+	UpdatedAt  string
+	ReminderID int64
+}
+
+// A new firing, or turning follow-ups off, drops the pending follow-ups
+// of earlier firings.
+func (q *Queries) DropFollowUps(ctx context.Context, arg DropFollowUpsParams) error {
+	_, err := q.db.ExecContext(ctx, dropFollowUps, arg.UpdatedAt, arg.ReminderID)
+	return err
+}
+
 const due = `-- name: Due :many
-SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT 50
+SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at, follow_up FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT 50
 `
 
 func (q *Queries) Due(ctx context.Context, dueAt string) ([]Reminder, error) {
@@ -67,6 +105,7 @@ func (q *Queries) Due(ctx context.Context, dueAt string) ([]Reminder, error) {
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FollowUp,
 		); err != nil {
 			return nil, err
 		}
@@ -81,39 +120,29 @@ func (q *Queries) Due(ctx context.Context, dueAt string) ([]Reminder, error) {
 	return items, nil
 }
 
-const firedSince = `-- name: FiredSince :many
-SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at FROM reminders WHERE person_id = ? AND last_fired_at >= ?
-ORDER BY last_fired_at DESC, id DESC LIMIT 10
+const dueFirings = `-- name: DueFirings :many
+SELECT id, reminder_id, fired_at, outcome, next_at, next_kind, followed_up, updated_at FROM firings
+WHERE outcome = 'open' AND next_at IS NOT NULL AND next_at <= ?
+ORDER BY next_at, id LIMIT 50
 `
 
-type FiredSinceParams struct {
-	PersonID    int64
-	LastFiredAt *string
-}
-
-func (q *Queries) FiredSince(ctx context.Context, arg FiredSinceParams) ([]Reminder, error) {
-	rows, err := q.db.QueryContext(ctx, firedSince, arg.PersonID, arg.LastFiredAt)
+func (q *Queries) DueFirings(ctx context.Context, nextAt *string) ([]Firing, error) {
+	rows, err := q.db.QueryContext(ctx, dueFirings, nextAt)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Reminder
+	var items []Firing
 	for rows.Next() {
-		var i Reminder
+		var i Firing
 		if err := rows.Scan(
 			&i.ID,
-			&i.PersonID,
-			&i.ConversationID,
-			&i.Profile,
-			&i.Body,
-			&i.DueAt,
-			&i.AnchorAt,
-			&i.RepeatJson,
-			&i.Status,
-			&i.FiredCount,
-			&i.LastFiredAt,
-			&i.Error,
-			&i.CreatedAt,
+			&i.ReminderID,
+			&i.FiredAt,
+			&i.Outcome,
+			&i.NextAt,
+			&i.NextKind,
+			&i.FollowedUp,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -129,8 +158,30 @@ func (q *Queries) FiredSince(ctx context.Context, arg FiredSinceParams) ([]Remin
 	return items, nil
 }
 
+const firingByNotice = `-- name: FiringByNotice :one
+SELECT firings.id, firings.reminder_id, firings.fired_at, firings.outcome, firings.next_at, firings.next_kind, firings.followed_up, firings.updated_at FROM firings
+JOIN firing_messages ON firing_messages.firing_id = firings.id
+WHERE firing_messages.notice_id = ?
+`
+
+func (q *Queries) FiringByNotice(ctx context.Context, noticeID int64) (Firing, error) {
+	row := q.db.QueryRowContext(ctx, firingByNotice, noticeID)
+	var i Firing
+	err := row.Scan(
+		&i.ID,
+		&i.ReminderID,
+		&i.FiredAt,
+		&i.Outcome,
+		&i.NextAt,
+		&i.NextKind,
+		&i.FollowedUp,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getReminder = `-- name: GetReminder :one
-SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at FROM reminders WHERE person_id = ? AND id = ?
+SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at, follow_up FROM reminders WHERE person_id = ? AND id = ?
 `
 
 type GetReminderParams struct {
@@ -156,13 +207,85 @@ func (q *Queries) GetReminder(ctx context.Context, arg GetReminderParams) (Remin
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FollowUp,
 	)
 	return i, err
 }
 
+const getReminderByID = `-- name: GetReminderByID :one
+SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at, follow_up FROM reminders WHERE id = ?
+`
+
+// Not person-scoped: for dispatch and reactions (whose person core checked).
+func (q *Queries) GetReminderByID(ctx context.Context, id int64) (Reminder, error) {
+	row := q.db.QueryRowContext(ctx, getReminderByID, id)
+	var i Reminder
+	err := row.Scan(
+		&i.ID,
+		&i.PersonID,
+		&i.ConversationID,
+		&i.Profile,
+		&i.Body,
+		&i.DueAt,
+		&i.AnchorAt,
+		&i.RepeatJson,
+		&i.Status,
+		&i.FiredCount,
+		&i.LastFiredAt,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FollowUp,
+	)
+	return i, err
+}
+
+const insertFiring = `-- name: InsertFiring :one
+
+INSERT INTO firings (reminder_id, fired_at, next_at, next_kind, updated_at)
+VALUES (?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertFiringParams struct {
+	ReminderID int64
+	FiredAt    string
+	NextAt     *string
+	NextKind   string
+	UpdatedAt  string
+}
+
+// firings ------------------------------------------------
+func (q *Queries) InsertFiring(ctx context.Context, arg InsertFiringParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertFiring,
+		arg.ReminderID,
+		arg.FiredAt,
+		arg.NextAt,
+		arg.NextKind,
+		arg.UpdatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertFiringMessage = `-- name: InsertFiringMessage :exec
+INSERT OR IGNORE INTO firing_messages (notice_id, firing_id) VALUES (?, ?)
+`
+
+type InsertFiringMessageParams struct {
+	NoticeID int64
+	FiringID int64
+}
+
+func (q *Queries) InsertFiringMessage(ctx context.Context, arg InsertFiringMessageParams) error {
+	_, err := q.db.ExecContext(ctx, insertFiringMessage, arg.NoticeID, arg.FiringID)
+	return err
+}
+
 const insertReminder = `-- name: InsertReminder :one
-INSERT INTO reminders (person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO reminders (person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, follow_up, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -174,6 +297,7 @@ type InsertReminderParams struct {
 	DueAt          string
 	AnchorAt       string
 	RepeatJson     string
+	FollowUp       int64
 	CreatedAt      string
 	UpdatedAt      string
 }
@@ -187,12 +311,42 @@ func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) 
 		arg.DueAt,
 		arg.AnchorAt,
 		arg.RepeatJson,
+		arg.FollowUp,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const latestFiring = `-- name: LatestFiring :one
+SELECT firings.id, firings.reminder_id, firings.fired_at, firings.outcome, firings.next_at, firings.next_kind, firings.followed_up, firings.updated_at FROM firings
+JOIN reminders ON reminders.id = firings.reminder_id
+WHERE reminders.person_id = ? AND firings.reminder_id = ?
+ORDER BY firings.id DESC LIMIT 1
+`
+
+type LatestFiringParams struct {
+	PersonID   int64
+	ReminderID int64
+}
+
+// The latest firing of one of a person's reminders.
+func (q *Queries) LatestFiring(ctx context.Context, arg LatestFiringParams) (Firing, error) {
+	row := q.db.QueryRowContext(ctx, latestFiring, arg.PersonID, arg.ReminderID)
+	var i Firing
+	err := row.Scan(
+		&i.ID,
+		&i.ReminderID,
+		&i.FiredAt,
+		&i.Outcome,
+		&i.NextAt,
+		&i.NextKind,
+		&i.FollowedUp,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const markFailed = `-- name: MarkFailed :exec
@@ -240,8 +394,38 @@ func (q *Queries) MarkFired(ctx context.Context, arg MarkFiredParams) (int64, er
 	return result.RowsAffected()
 }
 
+const markFiringSent = `-- name: MarkFiringSent :execrows
+UPDATE firings SET next_at = ?, next_kind = ?, followed_up = ?, updated_at = ?
+WHERE id = ? AND outcome = 'open' AND next_at = ?6
+`
+
+type MarkFiringSentParams struct {
+	NextAt     *string
+	NextKind   string
+	FollowedUp int64
+	UpdatedAt  string
+	ID         int64
+	SentNextAt *string
+}
+
+// Guarded by the time that was due, so a change made meanwhile wins.
+func (q *Queries) MarkFiringSent(ctx context.Context, arg MarkFiringSentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markFiringSent,
+		arg.NextAt,
+		arg.NextKind,
+		arg.FollowedUp,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.SentNextAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const pendingForPerson = `-- name: PendingForPerson :many
-SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at FROM reminders WHERE person_id = ? AND status = 'pending' ORDER BY due_at, id
+SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at, follow_up FROM reminders WHERE person_id = ? AND status = 'pending' ORDER BY due_at, id
 `
 
 func (q *Queries) PendingForPerson(ctx context.Context, personID int64) ([]Reminder, error) {
@@ -268,6 +452,7 @@ func (q *Queries) PendingForPerson(ctx context.Context, personID int64) ([]Remin
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FollowUp,
 		); err != nil {
 			return nil, err
 		}
@@ -280,6 +465,132 @@ func (q *Queries) PendingForPerson(ctx context.Context, personID int64) ([]Remin
 		return nil, err
 	}
 	return items, nil
+}
+
+const recentFirings = `-- name: RecentFirings :many
+SELECT firings.id, firings.reminder_id, firings.fired_at, firings.outcome, firings.next_at, firings.next_kind, firings.followed_up, firings.updated_at, reminders.body FROM firings
+JOIN reminders ON reminders.id = firings.reminder_id
+WHERE reminders.person_id = ? AND (firings.fired_at >= ? OR (firings.next_at IS NOT NULL AND firings.outcome = 'open'))
+ORDER BY firings.id DESC LIMIT 10
+`
+
+type RecentFiringsParams struct {
+	PersonID int64
+	FiredAt  string
+}
+
+type RecentFiringsRow struct {
+	ID         int64
+	ReminderID int64
+	FiredAt    string
+	Outcome    string
+	NextAt     *string
+	NextKind   string
+	FollowedUp int64
+	UpdatedAt  string
+	Body       string
+}
+
+// Recent firings and those with something still scheduled, newest first.
+func (q *Queries) RecentFirings(ctx context.Context, arg RecentFiringsParams) ([]RecentFiringsRow, error) {
+	rows, err := q.db.QueryContext(ctx, recentFirings, arg.PersonID, arg.FiredAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentFiringsRow
+	for rows.Next() {
+		var i RecentFiringsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReminderID,
+			&i.FiredAt,
+			&i.Outcome,
+			&i.NextAt,
+			&i.NextKind,
+			&i.FollowedUp,
+			&i.UpdatedAt,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scheduleFiring = `-- name: ScheduleFiring :execrows
+UPDATE firings SET outcome = 'open', next_at = ?, next_kind = ?, updated_at = ? WHERE id = ?
+`
+
+type ScheduleFiringParams struct {
+	NextAt    *string
+	NextKind  string
+	UpdatedAt string
+	ID        int64
+}
+
+// Schedules a snooze or follow-up; reopens a firing marked done.
+func (q *Queries) ScheduleFiring(ctx context.Context, arg ScheduleFiringParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, scheduleFiring,
+		arg.NextAt,
+		arg.NextKind,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setFollowUp = `-- name: SetFollowUp :execrows
+UPDATE reminders SET follow_up = ?, updated_at = ?
+WHERE person_id = ? AND id = ? AND status IN ('pending', 'done')
+`
+
+type SetFollowUpParams struct {
+	FollowUp  int64
+	UpdatedAt string
+	PersonID  int64
+	ID        int64
+}
+
+func (q *Queries) SetFollowUp(ctx context.Context, arg SetFollowUpParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setFollowUp,
+		arg.FollowUp,
+		arg.UpdatedAt,
+		arg.PersonID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setOutcome = `-- name: SetOutcome :execrows
+UPDATE firings SET outcome = ?, updated_at = ? WHERE id = ?
+`
+
+type SetOutcomeParams struct {
+	Outcome   string
+	UpdatedAt string
+	ID        int64
+}
+
+func (q *Queries) SetOutcome(ctx context.Context, arg SetOutcomeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOutcome, arg.Outcome, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateReminder = `-- name: UpdateReminder :execrows

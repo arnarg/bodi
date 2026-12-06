@@ -17,7 +17,7 @@ internal/
                                (bot.go); system prompt and history rendering (prompt.go)
   agent/                       tool registry, allowlisted Toolset (tool.go), the run loop (agent.go)
   profile/                     config.Profile → Profile (toolset resolved), conversation → profile Router
-  module/                      Module / Prompter / Checker / Factory / Deps / Poster / Notifier contract
+  module/                      Module / Prompter / Checker / ReactionHandler / Factory / Deps / Poster / Notifier contract
   sched/                       interval and daily jobs; outcomes stored as sync_state "job.<name>"
   config/                      YAML config, defaults, validation, selectors, secrets from env
   store/ (+ queries/)          core persistence: persons, household_settings, messages, agent_runs, sync_state
@@ -109,8 +109,10 @@ keys on).
 | `messages` | core | only bound conversations; `author_name` snapshot; `profile`; unique on the transport ref |
 | `agent_runs` | core | kind (`chat`, `classify_ingredients`, …), profile, conversation, transcript JSON, tokens, duration |
 | `sync_state` | core | key/value: job outcomes (`job.meals.sync`), cursors |
+| `notices` | core | messages sent through `Notifier`: module, conversation, timestamp, person; routes reactions back to the module |
 | `notes` | notes | `person_id` FK, `profile` provenance |
-| `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status` |
+| `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status`, `follow_up` |
+| `firings`, `firing_messages` | reminders | one row per time a reminder was sent: outcome, pending snooze or follow-up; the notices sent for it |
 | `mirror_recipes`, `mirror_recipe_ingredients`, `mirror_fts`, `ingredient_labels` | meals | derived from norish; safe to rebuild |
 
 Migrations: `internal/database/migrations` (core, table `goose_db_version`),
@@ -182,7 +184,9 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 3. Optionally implement `Prompter` (context for profiles using the
    module) and `Checker` (for `bodi check`). Return `Jobs()` named
    `<name>.<job>`. Post to the module's groups with `deps.Post`, or to
-   one person's conversation with `deps.Notify` (design §6.3).
+   one person's conversation with `deps.Notify` (design §6.3). To act on
+   reactions to what `Notify` sent, keep the returned `NoticeID` and
+   implement `ReactionHandler`.
 4. Register the factory in `app.Factories`. If it has sqlc queries, add an
    entry to `sqlc.yaml`.
 5. Enable it under `modules:` and allow its tools in a profile. Check the

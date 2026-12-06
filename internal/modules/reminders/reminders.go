@@ -33,6 +33,14 @@ var migrations embed.FS
 type Config struct {
 	// MaxPerPerson caps pending reminders per person.
 	MaxPerPerson int `yaml:"max_per_person"`
+	// FollowUpAfter is how long after a reminder with follow_up fires
+	// the one follow-up is sent, unless it was acknowledged.
+	FollowUpAfter string `yaml:"follow_up_after"`
+	// Snooze is how long a 😴 reaction snoozes for.
+	Snooze string `yaml:"snooze"`
+	// QuietHours ("22:00-08:00") holds follow-ups until it ends. Reminders
+	// and snoozes still fire at the time asked for. "" turns it off.
+	QuietHours string `yaml:"quiet_hours"`
 }
 
 const (
@@ -54,23 +62,39 @@ const tsLayout = "2006-01-02T15:04:05Z" // UTC, sorts as text
 
 // Module is the reminders module.
 type Module struct {
-	cfg    Config
-	q      *remindersdb.Queries
-	st     *store.Store
-	loc    *time.Location
-	notify module.Notifier
-	log    *slog.Logger
-	now    func() time.Time
+	cfg           Config
+	db            *sql.DB
+	q             *remindersdb.Queries
+	st            *store.Store
+	loc           *time.Location
+	notify        module.Notifier
+	log           *slog.Logger
+	now           func() time.Time
+	followUpAfter time.Duration
+	snooze        time.Duration
+	quiet         quietHours
 }
 
 // New is the module.Factory.
 func New(ctx context.Context, deps module.Deps, node *yaml.Node) (module.Module, error) {
-	cfg := Config{MaxPerPerson: 100}
+	cfg := Config{MaxPerPerson: 100, FollowUpAfter: "1h", Snooze: "1h", QuietHours: "22:00-08:00"}
 	if err := module.Decode(node, &cfg); err != nil {
 		return nil, fmt.Errorf("modules.reminders: %w", err)
 	}
 	if cfg.MaxPerPerson < 1 {
 		return nil, errors.New("modules.reminders: max_per_person must be at least 1")
+	}
+	followUpAfter, err := parseDuration(cfg.FollowUpAfter)
+	if err != nil || followUpAfter < 5*time.Minute {
+		return nil, fmt.Errorf("modules.reminders: follow_up_after %q: want a duration of at least 5m", cfg.FollowUpAfter)
+	}
+	snooze, err := parseDuration(cfg.Snooze)
+	if err != nil || snooze < time.Minute {
+		return nil, fmt.Errorf("modules.reminders: snooze %q: want a duration of at least 1m", cfg.Snooze)
+	}
+	quiet, err := parseQuietHours(cfg.QuietHours)
+	if err != nil {
+		return nil, fmt.Errorf("modules.reminders: %w", err)
 	}
 	mig, err := fs.Sub(migrations, "migrations")
 	if err != nil {
@@ -87,7 +111,8 @@ func New(ctx context.Context, deps module.Deps, node *yaml.Node) (module.Module,
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Module{cfg: cfg, q: remindersdb.New(deps.DB), st: deps.Store, loc: loc, notify: deps.Notify, log: log, now: time.Now}, nil
+	return &Module{cfg: cfg, db: deps.DB, q: remindersdb.New(deps.DB), st: deps.Store, loc: loc, notify: deps.Notify, log: log, now: time.Now,
+		followUpAfter: followUpAfter, snooze: snooze, quiet: quiet}, nil
 }
 
 func (m *Module) Name() string { return "reminders" }
@@ -111,8 +136,11 @@ func (m *Module) Prompt(ctx context.Context, env agent.Env) (string, error) {
 - Repeating reminders take "repeat", e.g. {"unit":"day"}, {"unit":"week","weekdays":["mon","thu"]}, {"unit":"month"}, {"unit":"week","interval":2}. Weekdays only: {"unit":"week","weekdays":["mon","tue","wed","thu","fri"]}.
 - Write the text as the thing to do ("take out the trash"), not "remind me to …".
 - Always tell the person the exact time the tool confirms.
-- To snooze, move or change a reminder (also one that already fired), use reminders.update with its id.
-`, m.loc)
+- If they want to be held to it ("make sure I…", "nag me", "don't let me forget"), set follow_up: true. Unless they confirm, they then get one more message %s after it fires. They can turn this on or off later, also for one that just fired ("make sure I do this one in the future"): reminders.update with follow_up.
+- To snooze one that fired ("again in 15 minutes", "later", "remind me tomorrow"), use reminders.snooze with its id; it doesn't move a repeating reminder's schedule. To move or change the reminder itself, use reminders.update.
+- When they say they did it, use reminders.done so no follow-up comes.
+- Reactions to reminder messages are handled automatically (👍 done, 😴 snooze %s, 👎 no follow-up); don't act on them again.
+`, m.loc, shortDuration(m.followUpAfter), shortDuration(m.snooze))
 	now := m.now()
 	pending, err := m.q.PendingForPerson(ctx, env.Person.ID)
 	if err != nil {
@@ -130,19 +158,33 @@ func (m *Module) Prompt(ctx context.Context, env agent.Env) (string, error) {
 			fmt.Fprintf(&sb, "  - %d: %s, %s\n", r.ID, r.Body, m.describeWhen(r, now))
 		}
 	}
-	since := now.Add(-firedWindow).UTC().Format(tsLayout)
-	fired, err := m.q.FiredSince(ctx, remindersdb.FiredSinceParams{PersonID: env.Person.ID, LastFiredAt: &since})
+	fired, err := m.q.RecentFirings(ctx, remindersdb.RecentFiringsParams{PersonID: env.Person.ID, FiredAt: utc(now.Add(-firedWindow))})
 	if err != nil {
 		return "", err
 	}
 	if len(fired) > 0 {
-		sb.WriteString("- Recently fired (id: text, when):\n")
-		for _, r := range fired {
-			at, _ := time.Parse(tsLayout, deref(r.LastFiredAt))
-			fmt.Fprintf(&sb, "  - %d: %s, fired %s\n", r.ID, r.Body, m.fmtTime(at, now))
+		sb.WriteString("- Recently fired (id: text, when, state):\n")
+		for _, f := range fired {
+			at, _ := time.Parse(tsLayout, f.FiredAt)
+			fmt.Fprintf(&sb, "  - %d: %s, fired %s%s\n", f.ReminderID, f.Body, m.fmtTime(at, now), m.firingState(f.Outcome, f.NextAt, f.NextKind, now))
 		}
 	}
 	return sb.String(), nil
+}
+
+// firingState describes what's left of a firing, for the prompt.
+func (m *Module) firingState(outcome string, nextAt *string, kind string, now time.Time) string {
+	if outcome != outcomeOpen {
+		return " (" + outcome + ")"
+	}
+	if nextAt == nil {
+		return ""
+	}
+	next, _ := time.Parse(tsLayout, *nextAt)
+	if kind == kindSnooze {
+		return " (snoozed until " + m.fmtTime(next, now) + ")"
+	}
+	return " (follow-up " + m.fmtTime(next, now) + " unless they confirm)"
 }
 
 // whenArgs are the time fields shared by add and update.
@@ -161,6 +203,9 @@ const whenSchema = `
 		"weekdays":{"type":"array","items":{"type":"string","enum":["mon","tue","wed","thu","fri","sat","sun"]},"description":"unit week only: which days"}},
 		"required":["unit"],"additionalProperties":false}`
 
+// followUpDoc describes follow_up in tool schemas (inside a JSON string).
+const followUpDoc = "true to hold them to it: unless they confirm (a thumbs-up reaction, or saying it's done), one more message is sent a while after it fires. For \\\"make sure I…\\\", \\\"nag me\\\"."
+
 func (m *Module) Tools() []agent.Tool {
 	return []agent.Tool{
 		{
@@ -168,9 +213,30 @@ func (m *Module) Tools() []agent.Tool {
 			Description: "Set a reminder for the person you're talking to. It's sent to this chat at the given time. Give exactly one of at and in.",
 			Mutates:     true,
 			Parameters: json.RawMessage(`{"type":"object","properties":{
-				"text":{"type":"string","description":"what to remind them of, e.g. \"take out the trash\""},` + whenSchema + `},
+				"text":{"type":"string","description":"what to remind them of, e.g. \"take out the trash\""},` + whenSchema + `,
+				"follow_up":{"type":"boolean","description":"` + followUpDoc + `"}},
 				"required":["text"],"additionalProperties":false}`),
 			Run: m.add,
+		},
+		{
+			Name: "reminders.snooze",
+			Description: "Send a reminder that already fired again later, e.g. \"remind me again in 15 minutes\". " +
+				"A repeating reminder keeps its schedule. Without at or in, it snoozes for " + shortDuration(m.snooze) + ".",
+			Mutates: true,
+			Parameters: json.RawMessage(`{"type":"object","properties":{
+				"id":{"type":"integer"},
+				"at":{"type":"string","description":"local date and time, YYYY-MM-DDTHH:MM"},
+				"in":{"type":"string","description":"duration from now instead of at, e.g. 15m, 2h"}},
+				"required":["id"],"additionalProperties":false}`),
+			Run: m.snoozeTool,
+		},
+		{
+			Name:        "reminders.done",
+			Description: "Mark the latest firing of a reminder as done, so no follow-up or snooze of it is sent.",
+			Mutates:     true,
+			Parameters: json.RawMessage(`{"type":"object","properties":{
+				"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}`),
+			Run: m.done,
 		},
 		{
 			Name:        "reminders.list",
@@ -179,13 +245,14 @@ func (m *Module) Tools() []agent.Tool {
 		},
 		{
 			Name: "reminders.update",
-			Description: "Change, snooze or move one of the person's reminders, including one that already fired. " +
-				"Give at or in for a new time; omitted fields stay as they are.",
+			Description: "Change or move one of the person's reminders, including one that already fired, or turn its follow-up on or off. " +
+				"Give at or in for a new time; omitted fields stay as they are. To send a fired one again later, use reminders.snooze.",
 			Mutates: true,
 			Parameters: json.RawMessage(`{"type":"object","properties":{
 				"id":{"type":"integer"},
 				"text":{"type":"string"},` + whenSchema + `,
-				"stop_repeating":{"type":"boolean","description":"make a repeating reminder fire only once more"}},
+				"stop_repeating":{"type":"boolean","description":"make a repeating reminder fire only once more"},
+				"follow_up":{"type":"boolean","description":"` + followUpDoc + ` Turning it on also covers the latest firing if it's still open."}},
 				"required":["id"],"additionalProperties":false}`),
 			Run: m.update,
 		},
@@ -202,7 +269,8 @@ func (m *Module) Tools() []agent.Tool {
 
 func (m *Module) add(ctx context.Context, env agent.Env, raw json.RawMessage) (string, error) {
 	args, err := agent.Args[struct {
-		Text string `json:"text"`
+		Text     string `json:"text"`
+		FollowUp bool   `json:"follow_up"`
 		whenArgs
 	}](raw)
 	if err != nil {
@@ -233,12 +301,16 @@ func (m *Module) add(ctx context.Context, env agent.Env, raw json.RawMessage) (s
 	ts := m.st.TS()
 	id, err := m.q.InsertReminder(ctx, remindersdb.InsertReminderParams{
 		PersonID: env.Person.ID, ConversationID: env.Conversation.ID, Profile: env.Profile, Body: text,
-		DueAt: utc(due), AnchorAt: utc(anchor), RepeatJson: args.Repeat.marshal(), CreatedAt: ts, UpdatedAt: ts,
+		DueAt: utc(due), AnchorAt: utc(anchor), RepeatJson: args.Repeat.marshal(), FollowUp: b2i(args.FollowUp), CreatedAt: ts, UpdatedAt: ts,
 	})
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("reminder %d set: %q %s", id, text, m.describe(due, args.Repeat, now)), nil
+	out := fmt.Sprintf("reminder %d set: %q %s", id, text, m.describe(due, args.Repeat, now))
+	if args.FollowUp {
+		out += "; " + m.followUpNote()
+	}
+	return out, nil
 }
 
 func (m *Module) list(ctx context.Context, env agent.Env, _ json.RawMessage) (string, error) {
@@ -250,24 +322,45 @@ func (m *Module) list(ctx context.Context, env agent.Env, _ json.RawMessage) (st
 		return "", err
 	}
 	type item struct {
-		ID     int64  `json:"id"`
-		Text   string `json:"text"`
-		Next   string `json:"next"`
-		Repeat string `json:"repeat,omitempty"`
-		Chat   string `json:"chat"`
+		ID       int64  `json:"id"`
+		Text     string `json:"text"`
+		Next     string `json:"next"`
+		Repeat   string `json:"repeat,omitempty"`
+		FollowUp bool   `json:"follow_up,omitempty"`
+		Snoozed  bool   `json:"snoozed,omitempty"`
+		Chat     string `json:"chat"`
 	}
 	now := m.now()
 	out := make([]item, 0, len(rows))
+	chat := func(conv string) string {
+		if conv != env.Conversation.ID {
+			return "another chat"
+		}
+		return "this chat"
+	}
 	for _, r := range rows {
 		due, _ := time.Parse(tsLayout, r.DueAt)
-		it := item{ID: r.ID, Text: r.Body, Next: m.fmtTime(due, now) + " (" + relative(due.Sub(now)) + ")", Chat: "this chat"}
+		it := item{ID: r.ID, Text: r.Body, Next: m.fmtTime(due, now) + " (" + relative(due.Sub(now)) + ")", FollowUp: r.FollowUp != 0, Chat: chat(r.ConversationID)}
 		if rule, err := parseRepeat(r.RepeatJson); err == nil && rule != nil {
 			it.Repeat = rule.String()
 		}
-		if r.ConversationID != env.Conversation.ID {
-			it.Chat = "another chat"
-		}
 		out = append(out, it)
+	}
+	fired, err := m.q.RecentFirings(ctx, remindersdb.RecentFiringsParams{PersonID: env.Person.ID, FiredAt: utc(now)})
+	if err != nil {
+		return "", err
+	}
+	for _, f := range fired {
+		if f.Outcome != outcomeOpen || f.NextKind != kindSnooze || f.NextAt == nil {
+			continue
+		}
+		r, err := m.q.GetReminderByID(ctx, f.ReminderID)
+		if err != nil {
+			return "", err
+		}
+		next, _ := time.Parse(tsLayout, *f.NextAt)
+		out = append(out, item{ID: r.ID, Text: r.Body, Next: m.fmtTime(next, now) + " (" + relative(next.Sub(now)) + ")",
+			FollowUp: r.FollowUp != 0, Snoozed: true, Chat: chat(r.ConversationID)})
 	}
 	if len(out) == 0 {
 		return "no upcoming reminders", nil
@@ -280,22 +373,29 @@ func (m *Module) update(ctx context.Context, env agent.Env, raw json.RawMessage)
 		ID            int64  `json:"id"`
 		Text          string `json:"text"`
 		StopRepeating bool   `json:"stop_repeating"`
+		FollowUp      *bool  `json:"follow_up"`
 		whenArgs
 	}](raw)
 	if err != nil {
 		return "", err
 	}
-	if env.Person.ID == 0 {
-		return "", errNoPerson
-	}
-	r, err := m.q.GetReminder(ctx, remindersdb.GetReminderParams{PersonID: env.Person.ID, ID: args.ID})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%s has no reminder %d", env.Person.Name, args.ID)
-	} else if err != nil {
+	r, err := m.own(ctx, env, args.ID)
+	if err != nil {
 		return "", err
 	}
 	if r.Status != "pending" && r.Status != "done" {
 		return "", fmt.Errorf("reminder %d is %s; set a new one with reminders.add instead", r.ID, r.Status)
+	}
+	changes := args.Text != "" || args.At != "" || args.In != "" || args.Repeat != nil || args.StopRepeating
+	if !changes {
+		if args.FollowUp == nil {
+			return "", errors.New("nothing to change")
+		}
+		note, err := m.setFollowUp(ctx, r, *args.FollowUp)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("reminder %d %q: %s", r.ID, r.Body, note), nil
 	}
 	text := r.Body
 	if args.Text != "" {
@@ -340,7 +440,142 @@ func (m *Module) update(ctx context.Context, env agent.Env, raw json.RawMessage)
 	if n == 0 {
 		return "", fmt.Errorf("reminder %d changed meanwhile; try again", r.ID)
 	}
-	return fmt.Sprintf("reminder %d updated: %q %s", r.ID, text, m.describe(due, rule, now)), nil
+	out := fmt.Sprintf("reminder %d updated: %q %s", r.ID, text, m.describe(due, rule, now))
+	if args.FollowUp != nil {
+		if r, err = m.own(ctx, env, r.ID); err != nil {
+			return "", err
+		}
+		note, err := m.setFollowUp(ctx, r, *args.FollowUp)
+		if err != nil {
+			return "", err
+		}
+		out += "; " + note
+	}
+	return out, nil
+}
+
+// own returns one of the person's reminders.
+func (m *Module) own(ctx context.Context, env agent.Env, id int64) (remindersdb.Reminder, error) {
+	if env.Person.ID == 0 {
+		return remindersdb.Reminder{}, errNoPerson
+	}
+	r, err := m.q.GetReminder(ctx, remindersdb.GetReminderParams{PersonID: env.Person.ID, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, fmt.Errorf("%s has no reminder %d", env.Person.Name, id)
+	}
+	return r, err
+}
+
+// latestFiring is the last time one of the person's reminders fired.
+func (m *Module) latestFiring(ctx context.Context, r remindersdb.Reminder) (remindersdb.Firing, error) {
+	f, err := m.q.LatestFiring(ctx, remindersdb.LatestFiringParams{PersonID: r.PersonID, ReminderID: r.ID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, fmt.Errorf("reminder %d hasn't fired yet; use reminders.update to move it", r.ID)
+	}
+	return f, err
+}
+
+// setFollowUp turns a reminder's follow-up on or off. Turning it on also
+// follows up its latest firing, if that's recent and still open ("make
+// sure I do this one"); turning it off drops pending follow-ups.
+func (m *Module) setFollowUp(ctx context.Context, r remindersdb.Reminder, on bool) (string, error) {
+	n, err := m.q.SetFollowUp(ctx, remindersdb.SetFollowUpParams{FollowUp: b2i(on), UpdatedAt: m.st.TS(), PersonID: r.PersonID, ID: r.ID})
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", fmt.Errorf("reminder %d changed meanwhile; try again", r.ID)
+	}
+	if !on {
+		if err := m.q.DropFollowUps(ctx, remindersdb.DropFollowUpsParams{UpdatedAt: m.st.TS(), ReminderID: r.ID}); err != nil {
+			return "", err
+		}
+		return "follow-up off", nil
+	}
+	r.FollowUp = 1
+	note := m.followUpNote()
+	now := m.now()
+	f, err := m.q.LatestFiring(ctx, remindersdb.LatestFiringParams{PersonID: r.PersonID, ReminderID: r.ID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return note, nil
+	} else if err != nil {
+		return "", err
+	}
+	firedAt, _ := time.Parse(tsLayout, f.FiredAt)
+	if f.Outcome != outcomeOpen || f.NextAt != nil || f.FollowedUp != 0 || now.Sub(firedAt) > firedWindow {
+		return note, nil
+	}
+	at := m.followUpAt(r, now, pendingDue(r))
+	if at == nil {
+		return note, nil
+	}
+	next, _ := time.Parse(tsLayout, *at)
+	if err := m.schedule(ctx, f.ID, next, kindFollowUp); err != nil {
+		return "", err
+	}
+	return note + "; the one that just fired is followed up " + m.fmtTime(next, now), nil
+}
+
+func (m *Module) followUpNote() string {
+	return fmt.Sprintf("follow-up on: unless they react 👍 or say it's done, one more message %s after it fires", shortDuration(m.followUpAfter))
+}
+
+func (m *Module) snoozeTool(ctx context.Context, env agent.Env, raw json.RawMessage) (string, error) {
+	args, err := agent.Args[struct {
+		ID int64  `json:"id"`
+		At string `json:"at"`
+		In string `json:"in"`
+	}](raw)
+	if err != nil {
+		return "", err
+	}
+	r, err := m.own(ctx, env, args.ID)
+	if err != nil {
+		return "", err
+	}
+	f, err := m.latestFiring(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	now := m.now()
+	until := now.Add(m.snooze).Truncate(time.Second)
+	if args.At != "" || args.In != "" {
+		if until, err = m.parseWhen(args.At, args.In, now, false); err != nil {
+			return "", err
+		}
+	}
+	if err := m.schedule(ctx, f.ID, until, kindSnooze); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("reminder %d snoozed: %q is sent again %s", r.ID, r.Body, m.describe(until, nil, now)), nil
+}
+
+func (m *Module) done(ctx context.Context, env agent.Env, raw json.RawMessage) (string, error) {
+	args, err := agent.Args[struct {
+		ID int64 `json:"id"`
+	}](raw)
+	if err != nil {
+		return "", err
+	}
+	r, err := m.own(ctx, env, args.ID)
+	if err != nil {
+		return "", err
+	}
+	f, err := m.latestFiring(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if _, err := m.q.SetOutcome(ctx, remindersdb.SetOutcomeParams{Outcome: outcomeDone, UpdatedAt: m.st.TS(), ID: f.ID}); err != nil {
+		return "", err
+	}
+	out := fmt.Sprintf("reminder %d %q marked done", r.ID, r.Body)
+	if f.Outcome == outcomeOpen && f.NextAt != nil {
+		out += "; its " + strings.ReplaceAll(f.NextKind, "_", "-") + " won't be sent"
+	}
+	if r.Status == "pending" {
+		out += "; " + m.describeWhen(r, m.now()) + " is still on"
+	}
+	return out, nil
 }
 
 func (m *Module) cancel(ctx context.Context, env agent.Env, raw json.RawMessage) (string, error) {
@@ -357,7 +592,11 @@ func (m *Module) cancel(ctx context.Context, env agent.Env, raw json.RawMessage)
 	if err != nil {
 		return "", err
 	}
-	if n == 0 {
+	cleared, err := m.q.ClearFirings(ctx, remindersdb.ClearFiringsParams{UpdatedAt: m.st.TS(), PersonID: env.Person.ID, ReminderID: args.ID})
+	if err != nil {
+		return "", err
+	}
+	if n+cleared == 0 {
 		return "", fmt.Errorf("%s has no upcoming reminder %d", env.Person.Name, args.ID)
 	}
 	return fmt.Sprintf("cancelled reminder %d", args.ID), nil
@@ -384,6 +623,9 @@ func (m *Module) Dispatch(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("reminder %d: %w", r.ID, err))
 		}
 	}
+	if err := m.dispatchFirings(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -396,33 +638,54 @@ func (m *Module) fire(ctx context.Context, r remindersdb.Reminder, now time.Time
 	if err != nil {
 		return m.fail(ctx, r, err)
 	}
-	text := "⏰ " + r.Body
-	if strings.HasPrefix(r.ConversationID, "group:") {
-		if p, ok, _ := m.st.PersonByID(ctx, r.PersonID); ok {
-			text = "⏰ " + p.Name + ": " + r.Body
-		}
-	}
+	text := m.text(ctx, r, "")
 	if now.Sub(due) > lateAfter {
 		text += fmt.Sprintf("\n(late: this was due %s)", m.fmtTime(due, now))
 	}
-	if err := m.notify(ctx, r.ConversationID, r.PersonID, text); err != nil {
+	if r.FollowUp != 0 {
+		text += m.hint()
+	}
+	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, text)
+	if err != nil {
 		if errors.Is(err, module.ErrNotAllowed) || now.Sub(due) > giveUpAfter {
 			return m.fail(ctx, r, err)
 		}
 		return err // transport trouble: retried on the next run
 	}
 	status, next := "done", r.DueAt
+	var nextDue time.Time
 	if rule != nil {
 		anchor, _ := time.Parse(tsLayout, r.AnchorAt)
-		status, next = "pending", utc(rule.Next(anchor, now, m.loc))
+		nextDue = rule.Next(anchor, now, m.loc)
+		status, next = "pending", utc(nextDue)
 	}
 	fired := utc(now)
-	if _, err := m.q.MarkFired(ctx, remindersdb.MarkFiredParams{
-		Status: status, DueAt: next, LastFiredAt: &fired, UpdatedAt: m.st.TS(), ID: r.ID, FiredDueAt: r.DueAt,
-	}); err != nil {
+	followUp := m.followUpAt(r, now, nextDue)
+	kind := ""
+	if followUp != nil {
+		kind = kindFollowUp
+	}
+	err = m.tx(ctx, func(q *remindersdb.Queries) error {
+		// Not checking the row count: if the reminder was edited while
+		// this was being sent, the edit wins, but the message still went.
+		if _, err := q.MarkFired(ctx, remindersdb.MarkFiredParams{
+			Status: status, DueAt: next, LastFiredAt: &fired, UpdatedAt: m.st.TS(), ID: r.ID, FiredDueAt: r.DueAt,
+		}); err != nil {
+			return err
+		}
+		if err := q.DropFollowUps(ctx, remindersdb.DropFollowUpsParams{UpdatedAt: m.st.TS(), ReminderID: r.ID}); err != nil {
+			return err
+		}
+		fid, err := q.InsertFiring(ctx, remindersdb.InsertFiringParams{ReminderID: r.ID, FiredAt: fired, NextAt: followUp, NextKind: kind, UpdatedAt: m.st.TS()})
+		if err != nil {
+			return err
+		}
+		return m.link(ctx, q, sent, fid)
+	})
+	if err != nil {
 		return err
 	}
-	m.log.Info("reminder sent", "id", r.ID, "person", r.PersonID, "conversation", r.ConversationID, "next", next, "status", status)
+	m.log.Info("reminder sent", "id", r.ID, "person", r.PersonID, "conversation", r.ConversationID, "next", next, "status", status, "follow_up", deref(followUp))
 	return nil
 }
 
@@ -620,6 +883,13 @@ func plural(n int, unit string) string {
 }
 
 func utc(t time.Time) string { return t.UTC().Format(tsLayout) }
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 func deref(p *string) string {
 	if p == nil {

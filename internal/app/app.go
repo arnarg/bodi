@@ -123,7 +123,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	// The bot is created before the modules so their Post can refer to it;
 	// it's completed once the router exists.
 	a.Bot = &bot.Bot{Transport: a.Transport, Store: a.Store, BotName: cfg.BotName, Location: cfg.Location(), Log: a.Log,
-		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}}
+		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{}}
 
 	names := slices.Clone(alwaysOn)
 	for name := range cfg.Modules {
@@ -143,7 +143,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 			Config: cfg, DB: a.DB, Store: a.Store, LLM: a.LLM, Location: cfg.Location(),
 			Log:  a.Log.With("module", name),
 			Post: func(ctx context.Context, text string) error { return a.Bot.Post(ctx, name, text) },
-			Notify: func(ctx context.Context, conv string, personID int64, text string) error {
+			Notify: func(ctx context.Context, conv string, personID int64, text string) (module.Sent, error) {
 				return a.Bot.Notify(ctx, name, conv, personID, text)
 			},
 		}
@@ -167,6 +167,9 @@ func (a *App) init(ctx context.Context, opts Options) error {
 		}
 		if p, ok := m.(module.Prompter); ok {
 			a.Bot.Prompters[name] = p
+		}
+		if r, ok := m.(module.ReactionHandler); ok {
+			a.Bot.Reactors[name] = r
 		}
 		a.Modules = append(a.Modules, m)
 	}

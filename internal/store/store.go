@@ -313,6 +313,36 @@ func (s *Store) MessageByRef(ctx context.Context, transport, conversationID, aut
 	return toLogged(r), true, nil
 }
 
+// ---- notices --------------------------------------------------------------
+
+// Notice is a message a module sent to one person through module.Notifier.
+type Notice struct {
+	ID             int64
+	ConversationID string
+	SentTS         int64
+	Module         string
+	PersonID       int64
+}
+
+// RecordNotice stores a sent notice and returns its id.
+func (s *Store) RecordNotice(ctx context.Context, transport string, n Notice) (int64, error) {
+	return s.q.InsertNotice(ctx, queries.InsertNoticeParams{
+		Transport: transport, ConversationID: n.ConversationID, SentTs: n.SentTS, Module: n.Module, PersonID: n.PersonID, CreatedAt: s.TS(),
+	})
+}
+
+// NoticeByRef finds the notice sent as the message with the timestamp.
+func (s *Store) NoticeByRef(ctx context.Context, transport, conversationID string, ts int64) (Notice, bool, error) {
+	r, err := s.q.GetNoticeByRef(ctx, queries.GetNoticeByRefParams{Transport: transport, ConversationID: conversationID, SentTs: ts})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Notice{}, false, nil
+	}
+	if err != nil {
+		return Notice{}, false, err
+	}
+	return Notice{ID: r.ID, ConversationID: r.ConversationID, SentTS: r.SentTs, Module: r.Module, PersonID: r.PersonID}, true, nil
+}
+
 func toLogged(r queries.Message) LoggedMessage {
 	return LoggedMessage{
 		ID: r.ID, AuthorID: r.AuthorID, AuthorName: r.AuthorName, SentTS: r.SentTs, Outgoing: r.Direction == "out",

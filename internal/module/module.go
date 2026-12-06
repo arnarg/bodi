@@ -18,6 +18,7 @@ import (
 
 	"github.com/arnarg/bodi/internal/agent"
 	"github.com/arnarg/bodi/internal/config"
+	"github.com/arnarg/bodi/internal/domain"
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/sched"
 	"github.com/arnarg/bodi/internal/store"
@@ -62,7 +63,35 @@ type Poster func(ctx context.Context, text string) error
 // and the person has written there before; otherwise it returns an error
 // wrapping ErrNotAllowed. Modules should only pass conversation ids they
 // got from agent.Env, never from model input.
-type Notifier func(ctx context.Context, conversationID string, personID int64, text string) error
+type Notifier func(ctx context.Context, conversationID string, personID int64, text string) (Sent, error)
+
+// Sent identifies a message a Notifier sent. Reactions to it reach the
+// module's ReactionHandler with the same NoticeID. NoticeID is 0 if the
+// message was sent but couldn't be recorded (reactions to it are then
+// only context for the model).
+type Sent struct {
+	NoticeID int64
+}
+
+// ReactionHandler receives reactions to the module's own notices. Core
+// only passes on a reaction from the person the notice was for, in a
+// conversation still bound to a profile that uses the module; reactions
+// to anything else never reach a module. Every reaction is also logged as
+// context for the model, and none of them starts an agent run.
+//
+// OnReaction runs on the receive path: it should be quick (a database
+// write, at most one message).
+type ReactionHandler interface {
+	OnReaction(ctx context.Context, r Reaction) error
+}
+
+// Reaction is a reaction to one of the module's notices.
+type Reaction struct {
+	NoticeID int64
+	Person   domain.Person // who reacted: the person the notice was for
+	Emoji    string
+	Removed  bool // the person took the reaction back
+}
 
 // ErrNotAllowed is returned by a Notifier for a conversation the module
 // may not post to. Retrying won't help.

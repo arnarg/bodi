@@ -26,6 +26,15 @@
 | `reminders` module: add, list, update (snooze), cancel; `reminders.dispatch` every 20 s | ✅ | One-off and repeating (minutes … years, weekdays); DST and month-end handled; late catch-up sends once |
 | Tried against a real model and Signal | ⏳ | Watch whether the model's `at` times are right; the tool echoes them back |
 
+## 2026-12-06: reactions and reminder follow-ups ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| Core `notices` and `module.ReactionHandler`: reactions to a module's `Notify` messages go back to that module | ✅ | Only from the person the notice was for, and only while the profile uses the module; never starts a run |
+| Reminder firings: opt-in follow-up (once, quiet hours), 👍/😴/👎 reactions, `reminders.snooze`, `reminders.done`, `follow_up` on `add`/`update` | ✅ | Snoozing a repeating reminder doesn't move its schedule |
+| Reactions against real Signal envelopes | ⏳ | Matching uses the sent timestamp (`targetSentTimestamp`); check emoji variants from phones (skin tones, ❤️ with and without U+FE0F are handled) |
+| `TestEndToEndConsole` is flaky under `go test ./...` | ⏳ | Already on main: the two DM messages are sometimes batched into one run (by design, §5.4), and the script only answers the newest |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

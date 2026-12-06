@@ -21,6 +21,22 @@ type AgentRun struct {
 	CreatedAt      string
 }
 
+type Firing struct {
+	ID         int64
+	ReminderID int64
+	FiredAt    string
+	Outcome    string
+	NextAt     *string
+	NextKind   string
+	FollowedUp int64
+	UpdatedAt  string
+}
+
+type FiringMessage struct {
+	NoticeID int64
+	FiringID int64
+}
+
 type HouseholdSetting struct {
 	Key       string
 	ValueJson string
@@ -49,6 +65,16 @@ type Message struct {
 	MentionsBot          int64
 	Profile              string
 	CreatedAt            string
+}
+
+type Notice struct {
+	ID             int64
+	Transport      string
+	ConversationID string
+	SentTs         int64
+	Module         string
+	PersonID       int64
+	CreatedAt      string
 }
 
 type Person struct {
@@ -81,6 +107,7 @@ type Reminder struct {
 	Error          string
 	CreatedAt      string
 	UpdatedAt      string
+	FollowUp       int64
 }
 
 type SyncState struct {

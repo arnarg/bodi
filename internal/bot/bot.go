@@ -35,10 +35,12 @@ type Bot struct {
 	Runner    *agent.Runner
 	// Prompters maps module name → prompt contributor.
 	Prompters map[string]module.Prompter
-	BotName   string
-	Location  *time.Location
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Reactors maps module name → handler for reactions to its notices.
+	Reactors map[string]module.ReactionHandler
+	BotName  string
+	Location *time.Location
+	Log      *slog.Logger
+	Now      func() time.Time
 
 	mu        sync.Mutex
 	ctx       context.Context
@@ -114,8 +116,14 @@ func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
 	if !fresh || (!known && !p.Strangers) {
 		return nil
 	}
-	if m.Reaction != nil || (m.Text == "" && len(m.Attachments) == 0) {
+	if m.Reaction != nil {
+		if known {
+			b.routeReaction(ctx, p, m, person)
+		}
 		return nil // reactions are context for later runs, not triggers
+	}
+	if m.Text == "" && len(m.Attachments) == 0 {
+		return nil
 	}
 	b.enqueue(m.Conversation, p, item{msg: m, logID: logID, person: person, known: known})
 	return nil
@@ -247,16 +255,26 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 }
 
 func (b *Bot) send(ctx context.Context, p *profile.Profile, conv chat.Conversation, text string, replyTo *chat.MessageRef) error {
+	_, err := b.sendRef(ctx, p, conv, text, replyTo)
+	return err
+}
+
+// sendRef sends and logs a message. A logging failure after a successful
+// send is returned with the ref, so callers know the message went out.
+func (b *Bot) sendRef(ctx context.Context, p *profile.Profile, conv chat.Conversation, text string, replyTo *chat.MessageRef) (chat.MessageRef, error) {
 	ref, err := b.Transport.Send(ctx, chat.Outgoing{Conversation: conv, Text: text, ReplyTo: replyTo})
 	if err != nil {
-		return fmt.Errorf("send: %w", err)
+		return chat.MessageRef{}, fmt.Errorf("send: %w", err)
 	}
 	self := b.Transport.Self()
 	_, _, err = b.Store.RecordMessage(context.WithoutCancel(ctx), store.MessageRecord{
 		Transport: b.Transport.Name(), ConversationID: conv.ID, AuthorID: firstNonEmpty(ref.AuthorID, self.ID, b.botName()),
 		AuthorName: b.botName(), SentTS: ref.Timestamp, Outgoing: true, Kind: "text", Body: text, Profile: p.Name,
 	})
-	return err
+	if err != nil {
+		b.log().Error("log sent message", "conversation", conv.ID, "err", err)
+	}
+	return ref, nil
 }
 
 // Post sends text to every group bound to a profile that uses module.
@@ -281,14 +299,15 @@ func (b *Bot) Post(ctx context.Context, moduleName, text string) error {
 // Notify sends text to one conversation on behalf of a person, for
 // module. It enforces module.Notifier's rules: the conversation must be
 // bound to a profile that uses the module, and the person must have
-// written there (so a direct chat is always the person's own).
-func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, personID int64, text string) error {
+// written there (so a direct chat is always the person's own). The
+// message is recorded as a notice, so reactions to it reach the module.
+func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, personID int64, text string) (module.Sent, error) {
 	person, ok, err := b.Store.PersonByID(ctx, personID)
 	if err != nil {
-		return err
+		return module.Sent{}, err
 	}
 	if !ok {
-		return fmt.Errorf("person %d: %w", personID, module.ErrNotAllowed)
+		return module.Sent{}, fmt.Errorf("person %d: %w", personID, module.ErrNotAllowed)
 	}
 	var conv chat.Conversation
 	if g, ok := strings.CutPrefix(conversationID, chat.GroupPrefix); ok {
@@ -296,20 +315,61 @@ func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, per
 	} else if peer, ok := strings.CutPrefix(conversationID, chat.DirectPrefix); ok {
 		conv = chat.DirectConversation(peer)
 	} else {
-		return fmt.Errorf("conversation %q: %w", conversationID, module.ErrNotAllowed)
+		return module.Sent{}, fmt.Errorf("conversation %q: %w", conversationID, module.ErrNotAllowed)
 	}
 	p := b.Router.Route(conv, &person)
 	if p == nil || !slices.Contains(p.Tools.Modules(), moduleName) {
-		return fmt.Errorf("module %s in %s: %w", moduleName, conversationID, module.ErrNotAllowed)
+		return module.Sent{}, fmt.Errorf("module %s in %s: %w", moduleName, conversationID, module.ErrNotAllowed)
 	}
 	spoke, err := b.Store.PersonSpokeIn(ctx, b.Transport.Name(), conv.ID, person.ID)
 	if err != nil {
-		return err
+		return module.Sent{}, err
 	}
 	if !spoke {
-		return fmt.Errorf("%s has never written in %s: %w", person.Name, conversationID, module.ErrNotAllowed)
+		return module.Sent{}, fmt.Errorf("%s has never written in %s: %w", person.Name, conversationID, module.ErrNotAllowed)
 	}
-	return b.send(ctx, p, conv, text, nil)
+	ref, err := b.sendRef(ctx, p, conv, text, nil)
+	if err != nil {
+		return module.Sent{}, err
+	}
+	// The message is out: a failure from here on must not make the module
+	// send it again, so it's logged, not returned.
+	id, err := b.Store.RecordNotice(context.WithoutCancel(ctx), b.Transport.Name(), store.Notice{
+		ConversationID: conv.ID, SentTS: ref.Timestamp, Module: moduleName, PersonID: person.ID,
+	})
+	if err != nil {
+		b.log().Error("record notice; reactions to it won't reach the module", "module", moduleName, "conversation", conv.ID, "err", err)
+		return module.Sent{}, nil
+	}
+	return module.Sent{NoticeID: id}, nil
+}
+
+// routeReaction passes a reaction to the module whose notice it targets,
+// if the person reacting is the one the notice was for and the
+// conversation's profile still uses the module. Anything else is only
+// context for the model.
+func (b *Bot) routeReaction(ctx context.Context, p *profile.Profile, m chat.Message, person domain.Person) {
+	defer func() {
+		if r := recover(); r != nil {
+			b.log().Error("bot: panic in reaction handler", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	rx := m.Reaction
+	n, ok, err := b.Store.NoticeByRef(ctx, b.Transport.Name(), m.Conversation.ID, rx.Target.Timestamp)
+	if err != nil {
+		b.log().Error("look up reaction target", "conversation", m.Conversation.ID, "err", err)
+		return
+	}
+	if !ok || n.PersonID != person.ID || !slices.Contains(p.Tools.Modules(), n.Module) {
+		return
+	}
+	h := b.Reactors[n.Module]
+	if h == nil {
+		return
+	}
+	if err := h.OnReaction(ctx, module.Reaction{NoticeID: n.ID, Person: person, Emoji: rx.Emoji, Removed: rx.Removed}); err != nil {
+		b.log().Error("reaction handler failed", "module", n.Module, "notice", n.ID, "err", err)
+	}
 }
 
 func (b *Bot) refuseStranger(ctx context.Context, m chat.Message) error {

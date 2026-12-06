@@ -199,14 +199,18 @@ func TestNotifyOnlyWhereAllowed(t *testing.T) {
 	dm := chat.DirectConversation("u-arnar")
 
 	// Arnar has never written in the chat: refused.
-	if err := b.Notify(ctx, "x", dm.ID, arnar.ID, "hi"); !errors.Is(err, module.ErrNotAllowed) {
+	if _, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "hi"); !errors.Is(err, module.ErrNotAllowed) {
 		t.Fatalf("err = %v", err)
 	}
 	if err := b.Handle(ctx, msg(dm, "u-arnar", 1, "hello", false)); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ hi"); err != nil {
+	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ hi")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if sent.NoticeID == 0 {
+		t.Fatal("notice not recorded")
 	}
 	if len(tr.sent) != 1 || tr.sent[0].Conversation.ID != dm.ID || tr.sent[0].Text != "⏰ hi" {
 		t.Fatalf("sent = %+v", tr.sent)
@@ -218,23 +222,79 @@ func TestNotifyOnlyWhereAllowed(t *testing.T) {
 		t.Fatal("notification not logged")
 	}
 
-	for name, call := range map[string]func() error{
-		"module the profile doesn't use": func() error { return b.Notify(ctx, "other", dm.ID, arnar.ID, "x") },
-		"group whose profile lacks the module": func() error {
-			return b.Notify(ctx, "x", "group:g1", arnar.ID, "x")
-		},
-		"someone else's direct chat": func() error {
-			ally, _, _ := b.Store.PersonByName(ctx, "Ally")
-			return b.Notify(ctx, "x", dm.ID, ally.ID, "x")
-		},
-		"unknown person":         func() error { return b.Notify(ctx, "x", dm.ID, 999, "x") },
-		"malformed conversation": func() error { return b.Notify(ctx, "x", "u-arnar", arnar.ID, "x") },
+	ally, _, _ := b.Store.PersonByName(ctx, "Ally")
+	for name, args := range map[string]struct {
+		mod, conv string
+		person    int64
+	}{
+		"module the profile doesn't use":       {"other", dm.ID, arnar.ID},
+		"group whose profile lacks the module": {"x", "group:g1", arnar.ID},
+		"someone else's direct chat":           {"x", dm.ID, ally.ID},
+		"unknown person":                       {"x", dm.ID, 999},
+		"malformed conversation":               {"x", "u-arnar", arnar.ID},
 	} {
-		if err := call(); !errors.Is(err, module.ErrNotAllowed) {
+		if _, err := b.Notify(ctx, args.mod, args.conv, args.person, "x"); !errors.Is(err, module.ErrNotAllowed) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	if len(tr.sent) != 1 {
 		t.Fatalf("sent = %+v", tr.sent)
+	}
+}
+
+type reactor struct{ got []module.Reaction }
+
+func (r *reactor) OnReaction(_ context.Context, rx module.Reaction) error {
+	r.got = append(r.got, rx)
+	return nil
+}
+
+func TestReactionsReachOnlyTheNoticeModule(t *testing.T) {
+	ctx := context.Background()
+	tr := &scripted{}
+	model := &fake.Model{Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+		t.Error("a reaction started an agent run")
+		return &llm.Response{Content: "x"}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "family", Conversations: []string{"group:g1"}, Tools: []string{"x.*"}})
+	x, other := &reactor{}, &reactor{}
+	b.Reactors = map[string]module.ReactionHandler{"x": x, "other": other}
+	g := chat.GroupConversation("g1")
+	arnar, _, _ := b.Store.PersonByName(ctx, "Arnar")
+	for i, from := range []string{"u-arnar", "u-ally"} {
+		if err := b.Handle(ctx, msg(g, from, int64(i+1), "hi", false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent, err := b.Notify(ctx, "x", g.ID, arnar.ID, "⏰ Arnar: bins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := chat.MessageRef{AuthorID: "bot", Timestamp: 1001}
+	react := func(from string, ts int64, target chat.MessageRef, emoji string, removed bool) {
+		t.Helper()
+		m := msg(g, from, ts, "", false)
+		m.Reaction = &chat.Reaction{Emoji: emoji, Target: target, Removed: removed}
+		if err := b.Handle(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	react("u-ally", 10, notice, "👍", false)                                             // not Ally's reminder
+	react("u-arnar", 11, chat.MessageRef{AuthorID: "u-ally", Timestamp: 2}, "👍", false) // not a notice
+	react("u-arnar", 12, notice, "👍", false)
+	react("u-arnar", 12, notice, "👍", false) // the same reaction delivered twice
+	react("u-arnar", 13, notice, "👍", true)
+	if len(other.got) != 0 {
+		t.Fatalf("another module got %+v", other.got)
+	}
+	if len(x.got) != 2 || x.got[0].NoticeID != sent.NoticeID || x.got[0].Person.ID != arnar.ID || x.got[0].Emoji != "👍" ||
+		x.got[0].Removed || !x.got[1].Removed {
+		t.Fatalf("x got %+v", x.got)
+	}
+	// Every reaction is still logged as context.
+	var n int
+	_ = b.Store.DB().QueryRow(`SELECT COUNT(*) FROM messages WHERE kind = 'reaction'`).Scan(&n)
+	if n != 4 {
+		t.Fatalf("logged %d reactions", n)
 	}
 }

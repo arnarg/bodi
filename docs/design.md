@@ -238,8 +238,9 @@ type Module interface {
     Jobs() []sched.Job     // "<name>.<job>", interval or daily HH:MM
 }
 // optional
-type Prompter interface { Prompt(ctx, agent.Env) (string, error) }
-type Checker  interface { Check(ctx) []module.Check }
+type Prompter        interface { Prompt(ctx, agent.Env) (string, error) }
+type Checker         interface { Check(ctx) []module.Check }
+type ReactionHandler interface { OnReaction(ctx, module.Reaction) error } // §6.3
 ```
 
 A module is built by a `module.Factory` from its config section under
@@ -276,6 +277,21 @@ conversations" holds for scheduled messages too:
 
 Both write to the message log, so later runs see what was posted.
 
+**Reactions to notices.** Core records each `Notifier` message as a
+*notice* (table `notices`: module, conversation, timestamp, person) and
+returns its id. A reaction to a notice is passed to that module's
+`ReactionHandler` only when:
+
+- the person reacting is the one the notice was for (in a group,
+  someone else's 👍 doesn't count);
+- the conversation is still bound to a profile that uses the module.
+
+Reactions to anything else never reach a module. Every reaction is still
+logged as context for the model, and none starts an agent run, so a
+reaction runs code, not the model. Reminders use this for 👍 done,
+😴 snooze and 👎 dismiss; a confirmation step for risky tools could use
+the same mechanism.
+
 ### 6.4 Current modules
 
 | Module | Tools | Jobs | Docs |
@@ -283,7 +299,7 @@ Both write to the message log, so later runs see what was posted.
 | `people` (always on) | `people.list`, `people.whoami` | – | [modules/people.md](modules/people.md) |
 | `notes` | `notes.remember` ✎, `notes.list`, `notes.forget` ✎ | – | [modules/notes.md](modules/notes.md) |
 | `meals` | `meals.status`, `meals.search_recipes`, `meals.get_recipe`, `meals.set_diet` ✎ | `meals.sync` | [modules/meals.md](modules/meals.md), [spec](modules/meals-spec.md) |
-| `reminders` | `reminders.add` ✎, `reminders.list`, `reminders.update` ✎, `reminders.cancel` ✎ | `reminders.dispatch` | [modules/reminders.md](modules/reminders.md) |
+| `reminders` | `reminders.add` ✎, `reminders.list`, `reminders.update` ✎, `reminders.snooze` ✎, `reminders.done` ✎, `reminders.cancel` ✎ | `reminders.dispatch` | [modules/reminders.md](modules/reminders.md) |
 
 ✎ = mutates state.
 
