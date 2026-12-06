@@ -18,11 +18,15 @@ import (
 //
 //   - outcome: open, done (👍, reminders.done) or dismissed (👎). Only an
 //     open firing sends anything more.
-//   - next_at/next_kind: a snooze (😴, reminders.snooze) or the one
-//     follow-up of a reminder with follow_up set.
+//   - next_at/next_kind: a snooze (😴, reminders.snooze) or the next
+//     follow-up of a reminder with follow-ups; or, with no next_at, a
+//     follow-up awaiting a read receipt for the last message.
+//   - follow_ups_sent: how many follow-ups went out, up to the reminder's
+//     follow_up_times.
 const (
-	kindSnooze   = "snooze"
-	kindFollowUp = "follow_up"
+	kindSnooze       = "snooze"
+	kindFollowUp     = "follow_up"
+	kindAwaitingRead = "awaiting_read"
 
 	outcomeOpen      = "open"
 	outcomeDone      = "done"
@@ -107,6 +111,67 @@ func (m *Module) OnReaction(ctx context.Context, rx module.Reaction) error {
 	}
 }
 
+// OnRead implements module.ReadHandler. A follow-up that came due while
+// the firing's last message was unread goes out follow-up-after the read
+// (or not at all, if that's too late).
+func (m *Module) OnRead(ctx context.Context, rd module.Read) error {
+	f, err := m.q.FiringByNotice(ctx, rd.NoticeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	r, err := m.q.GetReminderByID(ctx, f.ReminderID)
+	if err != nil {
+		return err
+	}
+	if r.PersonID != rd.Person.ID {
+		return nil // core checks this too
+	}
+	now := m.now()
+	readAt := utc(now)
+	if err := m.q.MarkMessageRead(ctx, remindersdb.MarkMessageReadParams{ReadAt: &readAt, NoticeID: rd.NoticeID}); err != nil {
+		return err
+	}
+	if f.Outcome != outcomeOpen || f.NextKind != kindAwaitingRead {
+		return nil
+	}
+	last, err := m.q.LatestFiringMessage(ctx, f.ID)
+	if err != nil {
+		return err
+	}
+	if last.NoticeID != rd.NoticeID && last.ReadAt == nil {
+		return nil // an older message; the newest is still unread
+	}
+	var next *string
+	kind := ""
+	if firedAt, _ := time.Parse(tsLayout, f.FiredAt); now.Sub(firedAt) <= firedWindow {
+		if next = m.nextFollowUp(r, f.FollowUpsSent, now, pendingDue(r)); next != nil {
+			kind = kindFollowUp
+		}
+	}
+	if _, err := m.q.ReleaseFollowUp(ctx, remindersdb.ReleaseFollowUpParams{NextAt: next, NextKind: kind, UpdatedAt: m.st.TS(), ID: f.ID}); err != nil {
+		return err
+	}
+	m.log.Info("reminder follow-up released by read receipt", "id", r.ID, "firing", f.ID, "next", deref(next))
+	return nil
+}
+
+// unread reports whether the firing's last message hasn't been read by
+// someone who sends read receipts, so a follow-up now would stack on it.
+// Without recent receipts from the person (turned off, or a transport
+// without them), nothing is held.
+func (m *Module) unread(ctx context.Context, r remindersdb.Reminder, firingID int64, now time.Time) (bool, error) {
+	last, err := m.q.LatestFiringMessage(ctx, firingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil || last.ReadAt != nil {
+		return false, err
+	}
+	since := utc(now.Add(-receiptsWindow))
+	return m.q.SendsReadReceipts(ctx, remindersdb.SendsReadReceiptsParams{PersonID: r.PersonID, ReadAt: &since})
+}
+
 // dispatchFirings sends the snoozes and follow-ups that are due.
 func (m *Module) dispatchFirings(ctx context.Context, now time.Time) error {
 	cutoff := utc(now)
@@ -126,38 +191,49 @@ func (m *Module) dispatchFirings(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-// resend sends a firing's snooze or follow-up. After a snooze, the
-// follow-up (if the reminder has one and it wasn't sent yet) is scheduled
-// from then.
+// resend sends a firing's snooze or follow-up, and schedules its next
+// follow-up if it has any left (after a snooze too: the count goes on).
+// A follow-up whose last message is still unread waits for the read.
 func (m *Module) resend(ctx context.Context, f remindersdb.Firing, now time.Time) error {
 	r, err := m.q.GetReminderByID(ctx, f.ReminderID)
 	if err != nil {
 		return err
 	}
+	isFollowUp := f.NextKind == kindFollowUp
+	if isFollowUp {
+		if held, err := m.unread(ctx, r, f.ID, now); err != nil {
+			return err
+		} else if held {
+			if _, err := m.q.HoldFollowUp(ctx, remindersdb.HoldFollowUpParams{UpdatedAt: m.st.TS(), ID: f.ID, DueNextAt: f.NextAt}); err != nil {
+				return err
+			}
+			m.log.Info("reminder follow-up held until the last message is read", "id", r.ID, "firing", f.ID)
+			return nil
+		}
+	}
+	count := f.FollowUpsSent
+	if isFollowUp {
+		count++
+	}
+	var next *string
+	kind := ""
+	if next = m.nextFollowUp(r, count, now, pendingDue(r)); next != nil {
+		kind = kindFollowUp
+	}
 	due, _ := time.Parse(tsLayout, deref(f.NextAt))
-	text := m.text(ctx, r, f.NextKind)
+	text := m.text(ctx, r, f.NextKind, isFollowUp && next == nil && m.followUpTimes(r) > 1)
 	if now.Sub(due) > lateAfter {
 		text += fmt.Sprintf("\n(late: this was due %s)", m.fmtTime(due, now))
 	}
-	if r.FollowUp != 0 {
+	if r.FollowUpTimes != 0 {
 		text += m.hint()
-	}
-	followedUp := f.FollowedUp
-	var next *string
-	kind := ""
-	if f.NextKind == kindFollowUp {
-		followedUp = 1
-	} else if followedUp == 0 {
-		if next = m.followUpAt(r, now, pendingDue(r)); next != nil {
-			kind = kindFollowUp
-		}
 	}
 	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, text)
 	if err != nil {
 		if errors.Is(err, module.ErrNotAllowed) || now.Sub(due) > giveUpAfter {
 			m.log.Warn("reminder resend failed; giving up", "id", r.ID, "firing", f.ID, "kind", f.NextKind, "err", err)
 			_, err := m.q.MarkFiringSent(ctx, remindersdb.MarkFiringSentParams{
-				FollowedUp: f.FollowedUp, UpdatedAt: m.st.TS(), ID: f.ID, SentNextAt: f.NextAt,
+				FollowUpsSent: f.FollowUpsSent, UpdatedAt: m.st.TS(), ID: f.ID, SentNextAt: f.NextAt,
 			})
 			return err
 		}
@@ -165,7 +241,7 @@ func (m *Module) resend(ctx context.Context, f remindersdb.Firing, now time.Time
 	}
 	err = m.tx(ctx, func(q *remindersdb.Queries) error {
 		if _, err := q.MarkFiringSent(ctx, remindersdb.MarkFiringSentParams{
-			NextAt: next, NextKind: kind, FollowedUp: followedUp, UpdatedAt: m.st.TS(), ID: f.ID, SentNextAt: f.NextAt,
+			NextAt: next, NextKind: kind, FollowUpsSent: count, UpdatedAt: m.st.TS(), ID: f.ID, SentNextAt: f.NextAt,
 		}); err != nil {
 			return err
 		}
@@ -178,19 +254,47 @@ func (m *Module) resend(ctx context.Context, f remindersdb.Firing, now time.Time
 	return nil
 }
 
-// followUpAt is when to follow up a firing sent at from, or nil: when the
-// reminder has no follow-up, or when it would come at or after the
-// reminder's next occurrence (nextDue; zero if none).
-func (m *Module) followUpAt(r remindersdb.Reminder, from, nextDue time.Time) *string {
-	if r.FollowUp == 0 {
+// nextFollowUp is when to send the next follow-up of a firing that has
+// had sent of them, counting from from (the last message), or nil if
+// there is none:
+//   - the reminder has no follow-ups left;
+//   - it would land in quiet hours: the first follow-up waits until they
+//     end, a later one ends the sequence (no nagging through the night);
+//   - it would come at or after the reminder's next occurrence (nextDue;
+//     zero if none).
+func (m *Module) nextFollowUp(r remindersdb.Reminder, sent int64, from, nextDue time.Time) *string {
+	if sent >= m.followUpTimes(r) {
 		return nil
 	}
-	at := m.quiet.after(from.Add(m.followUpAfter), m.loc)
+	at := from.Add(m.followUpEvery(r))
+	if after := m.quiet.after(at, m.loc); !after.Equal(at) {
+		if sent > 0 {
+			return nil
+		}
+		at = after
+	}
 	if !nextDue.IsZero() && !at.Before(nextDue) {
 		return nil
 	}
 	s := utc(at)
 	return &s
+}
+
+// followUpTimes is how many follow-ups a firing gets. In a group it's at
+// most one (add and update refuse more; this guards older rows).
+func (m *Module) followUpTimes(r remindersdb.Reminder) int64 {
+	if strings.HasPrefix(r.ConversationID, "group:") {
+		return min(r.FollowUpTimes, 1)
+	}
+	return r.FollowUpTimes
+}
+
+// followUpEvery is the gap before each follow-up.
+func (m *Module) followUpEvery(r remindersdb.Reminder) time.Duration {
+	if r.FollowUpAfterS > 0 {
+		return time.Duration(r.FollowUpAfterS) * time.Second
+	}
+	return m.followUpAfter
 }
 
 // pendingDue is the reminder's next occurrence, or zero if it has none.
@@ -218,14 +322,19 @@ func (m *Module) link(ctx context.Context, q *remindersdb.Queries, sent module.S
 }
 
 // text is a reminder message: "⏰ <text>", or for a follow-up "⏰ Still to
-// do: <text>". In a group it names the person.
-func (m *Module) text(ctx context.Context, r remindersdb.Reminder, kind string) string {
+// do: <text>" ("Still to do (last nudge)" for the last of several). In a
+// group it names the person.
+func (m *Module) text(ctx context.Context, r remindersdb.Reminder, kind string, last bool) string {
 	name := m.groupName(ctx, r)
+	lastNote := ""
+	if last {
+		lastNote = " (last nudge)"
+	}
 	switch {
 	case kind == kindFollowUp && name != "":
-		return "⏰ " + name + ", still to do: " + r.Body
+		return "⏰ " + name + ", still to do" + lastNote + ": " + r.Body
 	case kind == kindFollowUp:
-		return "⏰ Still to do: " + r.Body
+		return "⏰ Still to do" + lastNote + ": " + r.Body
 	case name != "":
 		return "⏰ " + name + ": " + r.Body
 	default:

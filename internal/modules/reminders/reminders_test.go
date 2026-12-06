@@ -100,6 +100,14 @@ func (h *harness) react(t *testing.T, i int, emoji string, removed bool) {
 	}
 }
 
+// read delivers a read receipt for the i-th sent message.
+func (h *harness) read(t *testing.T, i int) {
+	t.Helper()
+	if err := h.m.OnRead(context.Background(), module.Read{NoticeID: h.sent[i].notice, Person: h.env.Person, At: h.now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // texts lists what was sent from message i on.
 func (h *harness) texts(from int) []string {
 	var out []string
@@ -505,6 +513,187 @@ func TestReactionActions(t *testing.T) {
 	} {
 		if got := reactionAction(emoji); got != want {
 			t.Errorf("%s → %q, want %q", emoji, got, want)
+		}
+	}
+}
+
+func TestRepeatedFollowUps(t *testing.T) {
+	h := newHarness(t)
+	out := h.must(t, "add", `{"text":"take out the trash","at":"2026-12-06T15:00","follow_up_after":"15m","follow_up_times":3}`)
+	if !strings.Contains(out, "up to 3 more messages, one every 15m") || !strings.Contains(out, "for up to 45m") || !strings.Contains(out, "quiet hours, 22:00-08:00") {
+		t.Fatalf("add said %q", out)
+	}
+	if list := h.must(t, "list", `{}`); !strings.Contains(list, `"follow_up": "up to 3 times, every 15m"`) {
+		t.Fatalf("list = %s", list)
+	}
+	for _, tm := range []string{"15:00", "15:14", "15:15", "15:30", "15:45", "16:00", "17:00"} {
+		h.tick(t, "2026-12-06 "+tm)
+	}
+	want := []string{
+		"⏰ take out the trash\n👍 done · 😴 snooze 1h",
+		"⏰ Still to do: take out the trash\n👍 done · 😴 snooze 1h",
+		"⏰ Still to do: take out the trash\n👍 done · 😴 snooze 1h",
+		"⏰ Still to do (last nudge): take out the trash\n👍 done · 😴 snooze 1h",
+	}
+	if got := h.texts(0); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("sent %q", got)
+	}
+
+	// 👍 on any of them ends the sequence.
+	h.must(t, "add", `{"text":"dishes","at":"2026-12-06T18:00","follow_up_after":"15m","follow_up_times":5}`)
+	h.tick(t, "2026-12-06 18:00")
+	h.tick(t, "2026-12-06 18:15")
+	h.react(t, 5, "👍", false)
+	h.tick(t, "2026-12-06 18:30")
+	h.tick(t, "2026-12-06 19:30")
+	if got := h.texts(4); len(got) != 2 {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestFollowUpSequenceEndsAtQuietHours(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"lock the door","at":"2026-12-06T21:30","follow_up_after":"15m","follow_up_times":5}`)
+	for _, tm := range []string{"2026-12-06 21:30", "2026-12-06 21:45", "2026-12-06 22:00", "2026-12-07 08:00", "2026-12-07 09:00"} {
+		h.tick(t, tm)
+	}
+	if got := h.texts(0); len(got) != 2 || !strings.HasPrefix(got[1], "⏰ Still to do (last nudge): lock the door") {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestSnoozeKeepsTheFollowUpCount(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"call the bank","at":"2026-12-06T15:00","follow_up_after":"15m","follow_up_times":2}`)
+	h.tick(t, "2026-12-06 15:00")
+	h.tick(t, "2026-12-06 15:15")
+	h.now = at("2026-12-06 15:20")
+	h.react(t, 1, "😴", false) // until 16:20
+	for _, tm := range []string{"15:30", "16:20", "16:35", "16:50", "18:00"} {
+		h.tick(t, "2026-12-06 "+tm)
+	}
+	got := h.texts(0)
+	if len(got) != 5 || !strings.HasPrefix(got[3], "⏰ call the bank") || !strings.HasPrefix(got[4], "⏰ Still to do (last nudge): call the bank") {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestFollowUpValidation(t *testing.T) {
+	h := newHarness(t)
+	for _, args := range []string{
+		`{"text":"x","in":"5m","follow_up_times":13}`,
+		`{"text":"x","in":"5m","follow_up_times":0}`,
+		`{"text":"x","in":"5m","follow_up_after":"1m"}`,
+		`{"text":"x","in":"5m","follow_up_after":"2d"}`,
+		`{"text":"x","in":"5m","follow_up":false,"follow_up_times":3}`,
+	} {
+		if _, err := h.call(t, "add", args); err == nil {
+			t.Errorf("add %s: no error", args)
+		}
+	}
+	// A group gets one follow-up at most.
+	h.env.Conversation = chat.GroupConversation("g1")
+	if _, err := h.call(t, "add", `{"text":"x","in":"5m","follow_up_times":3}`); err == nil || !strings.Contains(err.Error(), "group") {
+		t.Fatalf("err = %v", err)
+	}
+	h.must(t, "add", `{"text":"x","in":"5m","follow_up_after":"30m"}`)
+	if _, err := h.call(t, "update", `{"id":1,"follow_up_times":2}`); err == nil {
+		t.Fatal("a group reminder got two follow-ups")
+	}
+	if list := h.must(t, "list", `{}`); !strings.Contains(list, `"follow_up": "once, after 30m"`) {
+		t.Fatalf("list = %s", list)
+	}
+}
+
+func TestUpdateToRepeatedFollowUps(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"stretch","at":"2026-12-06T15:00","follow_up":true}`)
+	h.tick(t, "2026-12-06 15:00")
+	h.now = at("2026-12-06 15:05")
+	// "Keep at me every 20 minutes", said after it fired: covers this one.
+	out := h.must(t, "update", `{"id":1,"follow_up_after":"20m","follow_up_times":2}`)
+	if !strings.Contains(out, "up to 2 more messages") || !strings.Contains(out, "followed up today 15:25") {
+		t.Fatalf("update said %q", out)
+	}
+	for _, tm := range []string{"15:25", "15:45", "16:05"} {
+		h.tick(t, "2026-12-06 "+tm)
+	}
+	if got := h.texts(1); len(got) != 2 || !strings.HasPrefix(got[1], "⏰ Still to do (last nudge)") {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestFollowUpWaitsForAnUnreadMessage(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"pills","at":"2026-12-06T15:00","follow_up_after":"15m","follow_up_times":3}`)
+	h.tick(t, "2026-12-06 15:00")
+	h.now = at("2026-12-06 15:05")
+	h.read(t, 0) // read receipts are on
+	h.tick(t, "2026-12-06 15:15")
+	if len(h.sent) != 2 {
+		t.Fatalf("sent %q", h.texts(0))
+	}
+	// The first follow-up is unread: the next one waits.
+	h.tick(t, "2026-12-06 15:30")
+	h.tick(t, "2026-12-06 15:45")
+	if len(h.sent) != 2 {
+		t.Fatalf("stacked on an unread message: %q", h.texts(0))
+	}
+	p, _ := h.m.Prompt(context.Background(), h.env)
+	if !strings.Contains(p, "follow-up once they've read the last message") {
+		t.Fatalf("prompt:\n%s", p)
+	}
+	// Read at 15:50: the next follow-up comes 15 minutes later.
+	h.now = at("2026-12-06 15:50")
+	h.read(t, 0) // an older one again: changes nothing
+	h.read(t, 1)
+	h.tick(t, "2026-12-06 16:04")
+	if len(h.sent) != 2 {
+		t.Fatalf("sent %q", h.texts(0))
+	}
+	h.tick(t, "2026-12-06 16:05")
+	if got := h.texts(2); len(got) != 1 || !strings.HasPrefix(got[0], "⏰ Still to do: pills") {
+		t.Fatalf("sent %q", got)
+	}
+	// 👍 while one is held: nothing more, even after the read.
+	h.tick(t, "2026-12-06 16:20")
+	h.react(t, 2, "👍", false)
+	h.read(t, 2)
+	h.tick(t, "2026-12-06 17:00")
+	if len(h.sent) != 3 {
+		t.Fatalf("sent %q", h.texts(0))
+	}
+}
+
+func TestFollowUpsAreNotHeldWithoutReadReceipts(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"pills","at":"2026-12-06T15:00","follow_up":true}`)
+	h.tick(t, "2026-12-06 15:00")
+	h.tick(t, "2026-12-06 16:00")
+	if len(h.sent) != 2 {
+		t.Fatalf("sent %q", h.texts(0))
+	}
+	// Receipts seen, but over 30 days ago: taken as turned off.
+	h.read(t, 1)
+	h.must(t, "add", `{"text":"bills","at":"2027-01-10T15:00","follow_up":true}`)
+	h.tick(t, "2027-01-10 15:00")
+	h.tick(t, "2027-01-10 16:00")
+	if got := h.texts(2); len(got) != 2 {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestToolSchemasAreJSON(t *testing.T) {
+	h := newHarness(t)
+	for _, tl := range h.m.Tools() {
+		if tl.Parameters == nil {
+			continue // takes no arguments
+		}
+		var v struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(tl.Parameters, &v); err != nil || len(v.Properties) == 0 {
+			t.Errorf("%s: %v\n%s", tl.Name, err, tl.Parameters)
 		}
 	}
 }

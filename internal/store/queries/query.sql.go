@@ -412,6 +412,48 @@ func (q *Queries) ListPersons(ctx context.Context) ([]Person, error) {
 	return items, nil
 }
 
+const noticesBySentTS = `-- name: NoticesBySentTS :many
+SELECT id, transport, conversation_id, sent_ts, module, person_id, created_at FROM notices WHERE transport = ? AND sent_ts = ? AND person_id = ?
+`
+
+type NoticesBySentTSParams struct {
+	Transport string
+	SentTs    int64
+	PersonID  int64
+}
+
+// A person's notices sent at a timestamp (read receipts carry only that).
+func (q *Queries) NoticesBySentTS(ctx context.Context, arg NoticesBySentTSParams) ([]Notice, error) {
+	rows, err := q.db.QueryContext(ctx, noticesBySentTS, arg.Transport, arg.SentTs, arg.PersonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Notice
+	for rows.Next() {
+		var i Notice
+		if err := rows.Scan(
+			&i.ID,
+			&i.Transport,
+			&i.ConversationID,
+			&i.SentTs,
+			&i.Module,
+			&i.PersonID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const personSpokeIn = `-- name: PersonSpokeIn :one
 SELECT EXISTS (
   SELECT 1 FROM messages

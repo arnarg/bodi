@@ -264,11 +264,22 @@ func (t *Transport) handleEvent(ctx context.Context, params json.RawMessage, h c
 }
 
 // toMessage converts an envelope into a chat message, dropping everything
-// that isn't a message (receipts, typing, calls, stories, group updates).
-// Routing (which conversations bodi answers in) is the bot's job.
+// that isn't a message or a read receipt (delivery receipts, typing,
+// calls, stories, group updates). Routing (which conversations bodi
+// answers in) is the bot's job.
 func (t *Transport) toMessage(env *envelope) (chat.Message, bool) {
 	if env == nil {
 		return chat.Message{}, false
+	}
+	if rc := env.ReceiptMessage; rc != nil {
+		if !rc.IsRead || len(rc.Timestamps) == 0 {
+			return chat.Message{}, false
+		}
+		return chat.Message{
+			Sender: chat.Sender{ID: firstNonEmpty(env.SourceUUID, env.SourceNumber), Number: env.SourceNumber, Name: env.SourceName},
+			SentAt: time.UnixMilli(rc.When),
+			Read:   &chat.ReadReceipt{Timestamps: rc.Timestamps},
+		}, true
 	}
 	data, fromSelf := env.DataMessage, false
 	if data == nil && env.SyncMessage != nil && env.SyncMessage.SentMessage != nil && t.opts.AcceptSyncMessages {

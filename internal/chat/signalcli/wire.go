@@ -18,7 +18,13 @@ type envelope struct {
 	SourceName   string       `json:"sourceName"`
 	Timestamp    int64        `json:"timestamp"`
 	DataMessage  *dataMessage `json:"dataMessage"`
-	SyncMessage  *struct {
+	// ReceiptMessage acknowledges messages we sent (by sent timestamp).
+	ReceiptMessage *struct {
+		When       int64   `json:"when"`
+		IsRead     bool    `json:"isRead"`
+		Timestamps []int64 `json:"timestamps"`
+	} `json:"receiptMessage"`
+	SyncMessage *struct {
 		SentMessage *sentMessage `json:"sentMessage"`
 	} `json:"syncMessage"`
 }

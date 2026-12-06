@@ -35,6 +35,16 @@
 | Reactions against real Signal envelopes | ⏳ | Matching uses the sent timestamp (`targetSentTimestamp`); check emoji variants from phones (skin tones, ❤️ with and without U+FE0F are handled) |
 | `TestEndToEndConsole` is flaky under `go test ./...` | ⏳ | Already on main: the two DM messages are sometimes batched into one run (by design, §5.4), and the script only answers the newest |
 
+## 2026-12-06: repeated follow-ups and read receipts ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| Reminders: `follow_up_after` / `follow_up_times` per reminder, capped by `max_follow_ups`; the last says "last nudge" | ✅ | The default single follow-up is `times: 1`; groups get at most one; a later follow-up in quiet hours ends the sequence; a snooze doesn't reset the count |
+| Signal read receipts → `module.ReadHandler` for notices | ✅ | Matched by sent timestamp and person, then the same rules as reactions |
+| Reminders hold a follow-up while the last message is unread, and send it `follow_up_after` after the read | ✅ | Only for people who sent a read receipt for a reminder message in the last 30 days |
+| Read receipts against real Signal envelopes | ⏳ | Check that `receiptMessage.timestamps` match the sent timestamps of notices, in DMs and groups |
+| Does the model use `follow_up_times` and not `repeat` for "every 15 minutes until I've done it"? | ⏳ | |
+
 ## 2026-12-06: images ✅
 
 | Item | Status | Notes |
@@ -54,7 +64,7 @@
 3. **Meals planner, phase 1 of the spec:** slot templates, weekly plan
    proposal, commit to norish, groceries. These become new `meals.*` tools
    and jobs, with the weekly message sent through `Poster`.
-4. Transport additions as features need them: polls, read receipts.
+4. Transport additions as features need them: polls.
    Recipe photos → norish import (meals spec §5.7) now only needs a tool.
 5. Retention for `messages` and `agent_runs`.
 6. Retire the standalone `mealer` repo once the meals module covers it.

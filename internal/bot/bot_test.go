@@ -365,3 +365,48 @@ func TestHistoryShowsNewestImages(t *testing.T) {
 		}
 	}
 }
+
+type reader struct{ got []module.Read }
+
+func (r *reader) OnRead(_ context.Context, rd module.Read) error {
+	r.got = append(r.got, rd)
+	return nil
+}
+
+func TestReadReceiptsReachOnlyTheNoticeModule(t *testing.T) {
+	ctx := context.Background()
+	tr := &scripted{}
+	b := newBot(t, tr, &fake.Model{}, config.Profile{Name: "assistant", Conversations: []string{"dm:*"}, Tools: []string{"x.*"}})
+	x := &reader{}
+	b.Readers = map[string]module.ReadHandler{"x": x}
+	dm := chat.DirectConversation("u-arnar")
+	arnar, _, _ := b.Store.PersonByName(ctx, "Arnar")
+	if err := b.Handle(ctx, msg(dm, "u-arnar", 1, "hello", false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Handle(ctx, msg(chat.DirectConversation("u-ally"), "u-ally", 2, "hi", false)); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ bins") // ts 1001
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(from string, ts ...int64) {
+		t.Helper()
+		if err := b.Handle(ctx, chat.Message{Sender: chat.Sender{ID: from}, Read: &chat.ReadReceipt{Timestamps: ts}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("u-ally", 1001)     // not Ally's notice
+	read("u-stranger", 1001) // unknown sender
+	read("u-arnar", 999, 1001)
+	if len(x.got) != 1 || x.got[0].NoticeID != sent.NoticeID || x.got[0].Person.ID != arnar.ID {
+		t.Fatalf("x got %+v", x.got)
+	}
+	// Receipts aren't messages: not logged, no runs.
+	var n int
+	_ = b.Store.DB().QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&n)
+	if n != 3 {
+		t.Fatalf("logged %d messages", n)
+	}
+}

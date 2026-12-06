@@ -37,6 +37,8 @@ type Bot struct {
 	Prompters map[string]module.Prompter
 	// Reactors maps module name → handler for reactions to its notices.
 	Reactors map[string]module.ReactionHandler
+	// Readers maps module name → handler for read receipts of its notices.
+	Readers  map[string]module.ReadHandler
 	BotName  string
 	Location *time.Location
 	Log      *slog.Logger
@@ -85,6 +87,12 @@ func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
 	person, known, err := b.resolve(ctx, m.Sender)
 	if err != nil {
 		return err
+	}
+	if m.Read != nil {
+		if known {
+			b.routeRead(ctx, m, person)
+		}
+		return nil // receipts belong to no conversation and aren't logged
 	}
 	var pp *domain.Person
 	if known {
@@ -309,12 +317,8 @@ func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, per
 	if !ok {
 		return module.Sent{}, fmt.Errorf("person %d: %w", personID, module.ErrNotAllowed)
 	}
-	var conv chat.Conversation
-	if g, ok := strings.CutPrefix(conversationID, chat.GroupPrefix); ok {
-		conv = chat.GroupConversation(g)
-	} else if peer, ok := strings.CutPrefix(conversationID, chat.DirectPrefix); ok {
-		conv = chat.DirectConversation(peer)
-	} else {
+	conv, ok := parseConversation(conversationID)
+	if !ok {
 		return module.Sent{}, fmt.Errorf("conversation %q: %w", conversationID, module.ErrNotAllowed)
 	}
 	p := b.Router.Route(conv, &person)
@@ -370,6 +374,48 @@ func (b *Bot) routeReaction(ctx context.Context, p *profile.Profile, m chat.Mess
 	if err := h.OnReaction(ctx, module.Reaction{NoticeID: n.ID, Person: person, Emoji: rx.Emoji, Removed: rx.Removed}); err != nil {
 		b.log().Error("reaction handler failed", "module", n.Module, "notice", n.ID, "err", err)
 	}
+}
+
+// routeRead passes a read receipt to the modules whose notices it covers,
+// under the same rules as reactions: the reader is the person the notice
+// was for, and its conversation's profile still uses the module.
+func (b *Bot) routeRead(ctx context.Context, m chat.Message, person domain.Person) {
+	defer func() {
+		if r := recover(); r != nil {
+			b.log().Error("bot: panic in read receipt handler", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	for _, ts := range m.Read.Timestamps {
+		notices, err := b.Store.NoticesBySentTS(ctx, b.Transport.Name(), person.ID, ts)
+		if err != nil {
+			b.log().Error("look up read notice", "err", err)
+			return
+		}
+		for _, n := range notices {
+			h := b.Readers[n.Module]
+			conv, ok := parseConversation(n.ConversationID)
+			if h == nil || !ok {
+				continue
+			}
+			if p := b.Router.Route(conv, &person); p == nil || !slices.Contains(p.Tools.Modules(), n.Module) {
+				continue
+			}
+			if err := h.OnRead(ctx, module.Read{NoticeID: n.ID, Person: person, At: b.now()}); err != nil {
+				b.log().Error("read receipt handler failed", "module", n.Module, "notice", n.ID, "err", err)
+			}
+		}
+	}
+}
+
+// parseConversation turns a conversation id back into a conversation.
+func parseConversation(id string) (chat.Conversation, bool) {
+	if g, ok := strings.CutPrefix(id, chat.GroupPrefix); ok {
+		return chat.GroupConversation(g), true
+	}
+	if peer, ok := strings.CutPrefix(id, chat.DirectPrefix); ok {
+		return chat.DirectConversation(peer), true
+	}
+	return chat.Conversation{}, false
 }
 
 func (b *Bot) refuseStranger(ctx context.Context, m chat.Message) error {

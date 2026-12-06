@@ -22,19 +22,20 @@ type AgentRun struct {
 }
 
 type Firing struct {
-	ID         int64
-	ReminderID int64
-	FiredAt    string
-	Outcome    string
-	NextAt     *string
-	NextKind   string
-	FollowedUp int64
-	UpdatedAt  string
+	ID            int64
+	ReminderID    int64
+	FiredAt       string
+	Outcome       string
+	NextAt        *string
+	NextKind      string
+	FollowUpsSent int64
+	UpdatedAt     string
 }
 
 type FiringMessage struct {
 	NoticeID int64
 	FiringID int64
+	ReadAt   *string
 }
 
 type HouseholdSetting struct {
@@ -107,7 +108,8 @@ type Reminder struct {
 	Error          string
 	CreatedAt      string
 	UpdatedAt      string
-	FollowUp       int64
+	FollowUpTimes  int64
+	FollowUpAfterS int64
 }
 
 type SyncState struct {

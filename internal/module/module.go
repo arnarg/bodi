@@ -93,6 +93,22 @@ type Reaction struct {
 	Removed  bool // the person took the reaction back
 }
 
+// ReadHandler receives read receipts for the module's own notices, under
+// the same rules as ReactionHandler: only from the person the notice was
+// for, in a conversation still bound to a profile that uses the module.
+// Transports without receipts never call it, and people can turn them
+// off, so a module may use reads only to hold back, never to require.
+type ReadHandler interface {
+	OnRead(ctx context.Context, r Read) error
+}
+
+// Read is a read receipt for one of the module's notices.
+type Read struct {
+	NoticeID int64
+	Person   domain.Person
+	At       time.Time // when core got the receipt
+}
+
 // ErrNotAllowed is returned by a Notifier for a conversation the module
 // may not post to. Retrying won't help.
 var ErrNotAllowed = errors.New("not allowed to post there")

@@ -345,6 +345,20 @@ func (s *Store) NoticeByRef(ctx context.Context, transport, conversationID strin
 	return Notice{ID: r.ID, ConversationID: r.ConversationID, SentTS: r.SentTs, Module: r.Module, PersonID: r.PersonID}, true, nil
 }
 
+// NoticesBySentTS finds a person's notices sent at a timestamp, in any
+// conversation.
+func (s *Store) NoticesBySentTS(ctx context.Context, transport string, personID, ts int64) ([]Notice, error) {
+	rows, err := s.q.NoticesBySentTS(ctx, queries.NoticesBySentTSParams{Transport: transport, SentTs: ts, PersonID: personID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Notice, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Notice{ID: r.ID, ConversationID: r.ConversationID, SentTS: r.SentTs, Module: r.Module, PersonID: r.PersonID})
+	}
+	return out, nil
+}
+
 func toLogged(r queries.Message) LoggedMessage {
 	var att []chat.Attachment
 	_ = json.Unmarshal([]byte(r.AttachmentsJson), &att) // written by RecordMessage; '[]' when none

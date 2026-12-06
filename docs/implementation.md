@@ -56,7 +56,9 @@ core packages, never each other.
    envelope with `toMessage`:
    - mentions are rendered from UTF-16 offsets;
    - `Addressed` is set by a mention or quote of the bot, or by a direct chat;
-   - receipts, typing and group updates are dropped;
+   - read receipts become a `chat.Message` with only `Sender` and `Read`
+     (the sent timestamps); delivery receipts, typing and group updates
+     are dropped;
    - in linked test mode, sync messages and echoes of the bot's own sends
      are handled.
 
@@ -64,6 +66,8 @@ core packages, never each other.
 2. **Handle** (on the dispatcher goroutine, so it must be quick):
    - resolve the sender to a `domain.Person` by ACI, then number (or by
      name on the console);
+   - a read receipt from a known person goes to `routeRead` (notices with
+     those timestamps → the module's `ReadHandler`) and stops there;
    - `Router.Route` returns the profile; no profile means ignore (logged
      once);
    - strangers get one refusal in a DM and are never triggers;
@@ -114,8 +118,8 @@ keys on).
 | `sync_state` | core | key/value: job outcomes (`job.meals.sync`), cursors |
 | `notices` | core | messages sent through `Notifier`: module, conversation, timestamp, person; routes reactions back to the module |
 | `notes` | notes | `person_id` FK, `profile` provenance |
-| `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status`, `follow_up` |
-| `firings`, `firing_messages` | reminders | one row per time a reminder was sent: outcome, pending snooze or follow-up; the notices sent for it |
+| `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status`, `follow_up_times`/`follow_up_after_s` |
+| `firings`, `firing_messages` | reminders | one row per time a reminder was sent: outcome, pending snooze or follow-up, follow-ups sent; the notices sent for it and when each was read |
 | `mirror_recipes`, `mirror_recipe_ingredients`, `mirror_fts`, `ingredient_labels` | meals | derived from norish; safe to rebuild |
 
 Migrations: `internal/database/migrations` (core, table `goose_db_version`),
@@ -203,7 +207,7 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 | Test | Covers |
 |---|---|
 | `app/app_test.go` | End-to-end through the real wiring with the console transport and a scripted fake model: routing to two profiles, the per-profile tools and models offered, a model calling an existing tool outside its allowlist (rejected, state unchanged), person-scoped notes, strangers refused once and not logged, `ping`, and the system prompt content. Also: a typo in a tool pattern fails startup. |
-| `chat/signalcli` | The test binary doubles as a fake signal-cli (`TestMain` + `BODI_FAKE_SIGNAL_CLI`) speaking JSON-RPC on stdio. Covers envelope conversion (mentions with astral-plane emoji, quotes, reactions, DMs, receipts dropped), argv, a handler that replies from inside the handler, process exit and restart, RPC errors, and linked-device sync filtering. |
+| `chat/signalcli` | The test binary doubles as a fake signal-cli (`TestMain` + `BODI_FAKE_SIGNAL_CLI`) speaking JSON-RPC on stdio. Covers envelope conversion (mentions with astral-plane emoji, quotes, reactions, DMs, delivery receipts dropped, read receipts passed on), argv, a handler that replies from inside the handler, process exit and restart, RPC errors, and linked-device sync filtering. |
 | `bot` | Unrouted groups ignored and not logged; messages arriving mid-run batched into one run with history bounded by log id; `addressed` vs `auto` + `NO_REPLY`. |
 | `agent` | Glob selection, typo detection, name validation, allowlist enforcement, panic and bad-argument handling, the last step without tools, UTF-8-safe truncation. |
 | Others | `config` (validation, prompt files), `profile` (routing precedence), `sched` (daily times across days, panics recorded, intervals), `store` (seeding, settings seeded once, history bounds), `meals` (safety verdict), plus mealer's tests for norish, mirror, classify and mealstore. |

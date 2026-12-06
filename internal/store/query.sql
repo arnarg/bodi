@@ -93,3 +93,7 @@ RETURNING id;
 
 -- name: GetNoticeByRef :one
 SELECT * FROM notices WHERE transport = ? AND conversation_id = ? AND sent_ts = ?;
+
+-- A person's notices sent at a timestamp (read receipts carry only that).
+-- name: NoticesBySentTS :many
+SELECT * FROM notices WHERE transport = ? AND sent_ts = ? AND person_id = ?;

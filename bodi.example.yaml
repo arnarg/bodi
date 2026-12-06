@@ -56,9 +56,10 @@ modules:
   notes:
   reminders:
     max_per_person: 100 # default
-    follow_up_after: 1h # default; for reminders set with follow_up
+    follow_up_after: 1h # default; for reminders set with follow_up (and the default gap between follow-ups)
+    max_follow_ups: 12 # default; most follow-ups one firing can get ("every 15m until I'm done")
     snooze: 1h # default; what a 😴 reaction snoozes for
-    quiet_hours: "22:00-08:00" # default; follow-ups wait until it ends ("" = off)
+    quiet_hours: "22:00-08:00" # default; a first follow-up waits until it ends, later ones stop ("" = off)
   meals:
     diet: vegetarian # seeded once; can be changed from chat (meals.set_diet)
     classify_model: "" # e.g. a cheap model id; empty disables ingredient labelling

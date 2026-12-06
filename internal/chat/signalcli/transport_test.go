@@ -148,11 +148,12 @@ func TestReceiveConverts(t *testing.T) {
 		groupMsg(3, "u-arnar", "🍕 ￼ how many recipes?", `,"mentions":[{"name":"+3540000000","number":"+3540000000","uuid":"bot-uuid","start":3,"length":1}]`),
 		groupMsg(4, "u-arnar", "", `,"reaction":{"emoji":"👍","targetAuthorUuid":"bot-uuid","targetSentTimestamp":555,"isRemove":false}`),
 		groupMsg(5, "u-arnar", "yes", `,"quote":{"id":555,"authorUuid":"bot-uuid","text":"ok?"}`),
-		`{"account":"+3540000000","envelope":{"sourceUuid":"u-arnar","timestamp":6,"receiptMessage":{"when":6,"isDelivery":true}}}`,
+		`{"account":"+3540000000","envelope":{"sourceUuid":"u-arnar","timestamp":6,"receiptMessage":{"when":6,"isDelivery":true,"timestamps":[555]}}}`,
 		`{"account":"+3540000000","envelope":{"sourceNumber":"+3541111111","sourceUuid":"u-ally","sourceName":"Ally","timestamp":7,"dataMessage":{"timestamp":7,"message":"hi bot"}}}`,
+		`{"account":"+3540000000","envelope":{"sourceUuid":"u-arnar","timestamp":8,"receiptMessage":{"when":8,"isRead":true,"timestamps":[555,556]}}}`,
 	}, 0)
 	tr := New(opts)
-	got := collect(t, tr, 5)
+	got := collect(t, tr, 6)
 	if got[0].Text != "hello" || got[0].Conversation.ID != "group:"+groupID || got[0].Conversation.Title != "Matur" || got[0].Addressed {
 		t.Errorf("plain group message = %+v", got[0])
 	}
@@ -167,6 +168,10 @@ func TestReceiveConverts(t *testing.T) {
 	}
 	if !got[4].Conversation.Direct || got[4].Conversation.ID != "direct:u-ally" || !got[4].Addressed || got[4].Sender.Number != "+3541111111" {
 		t.Errorf("direct = %+v", got[4])
+	}
+	// Delivery receipts are dropped; read receipts come through.
+	if r := got[5].Read; r == nil || got[5].Sender.ID != "u-arnar" || len(r.Timestamps) != 2 || r.Timestamps[1] != 556 || got[5].Conversation.ID != "" {
+		t.Errorf("read receipt = %+v", got[5])
 	}
 	lines := f.lines()
 	if want := "argv --config "; !strings.HasPrefix(lines[0], want) || !strings.HasSuffix(lines[0], "-a "+botNumber+" jsonRpc") {

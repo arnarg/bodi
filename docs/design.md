@@ -241,6 +241,7 @@ type Module interface {
 type Prompter        interface { Prompt(ctx, agent.Env) (string, error) }
 type Checker         interface { Check(ctx) []module.Check }
 type ReactionHandler interface { OnReaction(ctx, module.Reaction) error } // §6.3
+type ReadHandler     interface { OnRead(ctx, module.Read) error }         // §6.3
 ```
 
 A module is built by a `module.Factory` from its config section under
@@ -291,6 +292,15 @@ logged as context for the model, and none starts an agent run, so a
 reaction runs code, not the model. Reminders use this for 👍 done,
 😴 snooze and 👎 dismiss; a confirmation step for risky tools could use
 the same mechanism.
+
+**Read receipts of notices.** Signal read receipts name only the sent
+timestamps, not the conversation. Core looks up the reader's notices
+with those timestamps and passes each to the module's `ReadHandler`,
+under the same two rules as reactions. Receipts aren't logged and never
+start a run. They are optional on Signal and absent on the console, so a
+module may use them only to hold something back, never to require
+something: reminders don't send a follow-up while the previous message
+is unread.
 
 ### 6.4 Current modules
 
@@ -388,9 +398,9 @@ names can't contain dots.
 
 ## 10. Open questions
 
-- Read receipts: signal-cli sends delivery receipts. Should bodi also send
-  read receipts for messages it handled (`--send-read-receipts`, or per
-  message)?
+- Read receipts: bodi now reads the receipts people send for its
+  notices (§6.3). Should bodi also send read receipts for messages it
+  handled (`--send-read-receipts`, or per message)?
 - Attachments: images reach the model (`GetAttachment`, profile
   `images`). The meals spec's recipe photos (§5.7 there) still need a
   tool that turns a photo into a norish import.

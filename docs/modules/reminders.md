@@ -8,16 +8,17 @@ at that time in the chat the reminder was set from.
 modules:
   reminders:
     max_per_person: 100        # pending reminders per person; default 100
-    follow_up_after: 1h        # default; at least 5m
+    follow_up_after: 1h        # default; at least 5m; also the default gap between follow-ups
+    max_follow_ups: 12         # default; most follow-ups one firing can get
     snooze: 1h                 # default; what 😴 (or snooze without a time) snoozes for
-    quiet_hours: "22:00-08:00" # default; follow-ups wait until it ends; "" = off
+    quiet_hours: "22:00-08:00" # default; a first follow-up waits until it ends, later ones stop; "" = off
 ```
 
 | Tool | Effect |
 |---|---|
-| `reminders.add` ✎ | set a reminder: `text`, one of `at` / `in`, optional `repeat`, optional `follow_up` |
+| `reminders.add` ✎ | set a reminder: `text`, one of `at` / `in`, optional `repeat`, optional `follow_up` / `follow_up_after` / `follow_up_times` |
 | `reminders.list` | the person's upcoming and snoozed reminders |
-| `reminders.update` ✎ | change text, time or repeat of one (a one-off that fired can get a new time); turn `follow_up` on or off |
+| `reminders.update` ✎ | change text, time or repeat of one (a one-off that fired can get a new time); change its follow-ups |
 | `reminders.snooze` ✎ | send one that fired again later (`at` / `in`, default `snooze`); a repeating one keeps its schedule |
 | `reminders.done` ✎ | mark the latest firing done, so no follow-up or snooze of it is sent |
 | `reminders.cancel` ✎ | cancel an upcoming one (and its repeats, snoozes and follow-ups) |
@@ -96,12 +97,16 @@ never from model input.
 - Table `reminders` (migrations tracked in `goose_reminders`). `status` is
   `pending | done | cancelled | failed`; `due_at` is the next firing (UTC),
   `anchor_at` the first occurrence, and `repeat_json` the rule ('' for
-  one-offs). Rows are kept after they fire.
+  one-offs). `follow_up_times` is how many follow-ups (0 = none) and
+  `follow_up_after_s` the gap (0 = `follow_up_after`). Rows are kept
+  after they fire.
 - Table `firings`: one row per time a reminder was sent. `outcome` is
   `open | done | dismissed`; `next_at`/`next_kind` hold a pending
-  `snooze` or `follow_up`; `followed_up` marks that the one follow-up
-  went out. `firing_messages` maps core notice ids to firings, so a
-  reaction to any of its messages finds it.
+  `snooze` or `follow_up`, or `awaiting_read` (no `next_at`) for a
+  follow-up held back by an unread message; `follow_ups_sent` counts the
+  follow-ups that went out. `firing_messages` maps core notice ids to
+  firings, so a reaction to any of its messages finds it, and records
+  when each was read.
 - Snoozes and follow-ups are retried like reminders when sending fails,
   and dropped after 24 hours or when core refuses.
 
@@ -111,22 +116,54 @@ Each time a reminder is sent is a *firing* (table `firings`). Snoozes and
 follow-ups belong to the firing, not the reminder, so snoozing a
 repeating reminder never moves its schedule.
 
-**Follow-up (opt in).** A reminder with `follow_up` gets **one** more
-message, `follow_up_after` after it fires, unless that firing was
-acknowledged: `⏰ Still to do: <text>` (in a group, `⏰ <name>, still to
-do: <text>`). The model sets `follow_up` when the person asks to be held
-to it ("make sure I…", "nag me"). It can be turned on or off later with
-`reminders.update`. Turning it on also follows up the latest firing if
-it's from the last 24 hours and still open, so "make sure I do this one
-from now on", said in reply to a reminder, covers that one too.
+**Follow-ups (opt in).** By default a reminder with `follow_up` gets
+**one** more message, `follow_up_after` after it fires, unless that
+firing was acknowledged: `⏰ Still to do: <text>` (in a group, `⏰ <name>,
+still to do: <text>`). The model sets `follow_up` when the person asks to
+be held to it ("make sure I…", "nag me").
 
-- Messages of reminders with a follow-up end with `👍 done · 😴 snooze 1h`.
+"Every 15 minutes until I've done it" sets `follow_up_after: 15m` and
+`follow_up_times`: the person's limit ("for an hour" is 4), or
+`max_follow_ups` if they gave none. The prompt tells the model not to use
+`repeat` for this, since a repeat is a schedule that ignores whether it
+was done. The tool echoes the result ("up to 12 more messages, one every
+15m … (for up to 3h)"), and the last of several says
+`⏰ Still to do (last nudge): <text>`, so the silence after it is clearly
+on purpose.
+
+Follow-ups can be changed later with `reminders.update`. Turning them on
+also follows up the latest firing if it's from the last 24 hours and
+still open, so "make sure I do this one from now on", said in reply to a
+reminder, covers that one too. A new gap moves that firing's pending
+follow-up to the new gap from now.
+
+- Messages of reminders with follow-ups end with `👍 done · 😴 snooze 1h`.
   Plain reminders look as before.
-- A follow-up that would land in `quiet_hours` waits until the window
-  ends. Reminders and snoozes fire at the time asked for.
+- A follow-up's count belongs to the firing. A snooze doesn't reset it:
+  after the snoozed message, the remaining follow-ups go on from there.
+- A **first** follow-up that would land in `quiet_hours` waits until the
+  window ends. A **later** one ends the sequence instead (no picking up
+  the nagging the next morning). Reminders and snoozes fire at the time
+  asked for.
 - No follow-up when it would come at or after the next occurrence (e.g.
   "every 30 minutes"), and a new firing drops pending follow-ups of
   earlier ones.
+- **In a group, at most one follow-up.** Repeated nagging would bother
+  everyone else, so `follow_up_times` above 1 is refused there.
+
+**Unread messages hold follow-ups back.** A follow-up isn't stacked on a
+message the person hasn't read yet. When one comes due and the firing's
+last message is unread, it waits (`awaiting_read`). When the read
+receipt arrives, it is sent `follow_up_after` after the read, if that's
+still allowed (quiet hours, next occurrence, within 24 hours of the
+firing). A phone left in another room then shows one reminder, not a
+pile of them.
+
+Signal read receipts are optional (a per-person setting), so the hold
+only applies to someone who has sent a read receipt for a reminder
+message in the last 30 days. For everyone else, and on the console
+transport, follow-ups go out on schedule. The person can also stop it
+all with 👍 or 👎 without opening the chat.
 
 **Reactions.** Core passes reactions to reminder messages to the module
 only from the person the reminder belongs to (design §6.3). They are
@@ -134,9 +171,9 @@ handled in code and never start a model run:
 
 | Reaction | Effect |
 |---|---|
-| 👍 ✅ ❤️ 👌 💪 (any skin tone) | done: no follow-up or snooze of this firing |
+| 👍 ✅ ❤️ 👌 💪 (any skin tone) | done: no more follow-ups or snooze of this firing |
 | 😴 💤 ⏰ ⏳ | snooze for `snooze`; replies `💤 Snoozed until …` |
-| 👎 ❌ | dismiss: nothing more for this firing; the reminder itself stays |
+| 👎 ❌ | dismiss: nothing more for this firing (stops nagging without saying it's done); the reminder itself stays |
 | taking back 👍 or 👎 | reopens the firing; a pending snooze or follow-up goes out as planned |
 
 A reaction to any message of a firing (the reminder, the snooze

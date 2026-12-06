@@ -62,6 +62,12 @@ type Reaction struct {
 	Removed bool
 }
 
+// ReadReceipt says the sender has read the bot's messages with these sent
+// timestamps. Signal doesn't say in which conversation.
+type ReadReceipt struct {
+	Timestamps []int64
+}
+
 // Attachment is a file sent with a message (fetched lazily by id).
 type Attachment struct {
 	ID          string `json:"id"`
@@ -90,6 +96,9 @@ type Message struct {
 	ReplyToText  string
 	Reaction     *Reaction
 	Attachments  []Attachment
+	// Read is set (and nothing else but Sender and SentAt) for a read
+	// receipt. Its Conversation is empty.
+	Read *ReadReceipt
 	// Addressed is true when the message is clearly meant for the bot: an
 	// @-mention, a quote-reply to the bot, or a direct chat.
 	Addressed bool
