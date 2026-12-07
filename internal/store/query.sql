@@ -64,6 +64,20 @@ WHERE transport = sqlc.arg(transport) AND conversation_id = sqlc.arg(conversatio
 ORDER BY id DESC
 LIMIT sqlc.arg(limit);
 
+-- Each logged conversation with its newest message id, and the profile
+-- that message was logged under (SQLite takes bare columns from the MAX row).
+-- name: LoggedConversations :many
+SELECT transport, conversation_id, CAST(MAX(id) AS INTEGER) AS max_id, profile
+FROM messages
+GROUP BY transport, conversation_id
+ORDER BY transport, conversation_id;
+
+-- name: MessagesAfter :many
+SELECT * FROM messages
+WHERE transport = ? AND conversation_id = ? AND id > ?
+ORDER BY id
+LIMIT ?;
+
 -- name: SetMessageAttachments :exec
 UPDATE messages SET attachments_json = ? WHERE id = ?;
 

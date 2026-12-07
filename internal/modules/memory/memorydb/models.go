@@ -2,7 +2,7 @@
 // versions:
 //   sqlc v1.31.1
 
-package notesdb
+package memorydb
 
 type AgentRun struct {
 	ID             int64
@@ -28,6 +28,26 @@ type HouseholdSetting struct {
 	UpdatedAt string
 }
 
+type Memory struct {
+	ID             int64
+	Scope          string
+	PersonID       *int64
+	Body           string
+	Source         string
+	SavedBy        *int64
+	ConversationID string
+	Profile        string
+	CreatedAt      string
+	UpdatedAt      string
+}
+
+type MemoryCursor struct {
+	Transport      string
+	ConversationID string
+	LastMessageID  int64
+	UpdatedAt      string
+}
+
 type Message struct {
 	ID                   int64
 	Transport            string
@@ -49,14 +69,6 @@ type Message struct {
 	MentionsBot          int64
 	Profile              string
 	CreatedAt            string
-}
-
-type Note struct {
-	ID        int64
-	PersonID  int64
-	Body      string
-	Profile   string
-	CreatedAt string
 }
 
 type Notice struct {

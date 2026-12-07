@@ -26,7 +26,7 @@ internal/
   llm/ (+ fake/)               OpenAI-compatible Chat Completions adapter; scripted fake for tests
   modules/
     people/                    read-only household tools
-    notes/ (+ notesdb/, migrations/)    per-person notes
+    memory/ (+ memorydb/, migrations/)  person and household memories, nightly consolidation job
     reminders/ (+ remindersdb/, migrations/)  per-person reminders, recurrence, dispatch job
     meals/                     module (meals.go), safety verdict (safety.go)
       norish/                  norish REST + internal tRPC client, rate limiter (from mealer)
@@ -123,13 +123,14 @@ keys on).
 | `agent_runs` | core | kind (`chat`, `classify_ingredients`, …), profile, conversation, transcript JSON, tokens, duration |
 | `sync_state` | core | key/value: job outcomes (`job.meals.sync`), cursors |
 | `notices` | core | messages sent through `Notifier`: module, conversation, timestamp, person; routes reactions back to the module |
-| `notes` | notes | `person_id` FK, `profile` provenance |
+| `memories` | memory | `scope` person/household, `person_id` owner, `source` explicit/inferred, `saved_by`, `conversation_id` + `profile` provenance; replaced `notes` (moved over by its first migration) |
+| `memory_cursors` | memory | per conversation: the last message id `memory.consolidate` has read |
 | `reminders` | reminders | `person_id` FK, `conversation_id` to fire in, `due_at`/`anchor_at`, `repeat_json`, `status`, `follow_up_times`/`follow_up_after_s` |
 | `firings`, `firing_messages` | reminders | one row per time a reminder was sent: outcome, pending snooze or follow-up, follow-ups sent; the notices sent for it and when each was read |
 | `mirror_recipes`, `mirror_recipe_ingredients`, `mirror_fts`, `ingredient_labels` | meals | derived from norish; safe to rebuild |
 
 Migrations: `internal/database/migrations` (core, table `goose_db_version`),
-`internal/modules/notes/migrations` (`goose_notes`),
+`internal/modules/memory/migrations` (`goose_memory`),
 `internal/modules/reminders/migrations` (`goose_reminders`) and
 `internal/modules/meals/mealstore/migrations` (`goose_meals`). Queries are
 written for sqlc (`sqlc.yaml` has one entry per package), and the
@@ -213,11 +214,12 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 
 | Test | Covers |
 |---|---|
-| `app/app_test.go` | End-to-end through the real wiring with the console transport and a scripted fake model: routing to two profiles, the per-profile tools and models offered, a model calling an existing tool outside its allowlist (rejected, state unchanged), person-scoped notes, strangers refused once and not logged, `ping`, and the system prompt content. Also: a typo in a tool pattern fails startup. |
+| `app/app_test.go` | End-to-end through the real wiring with the console transport and a scripted fake model: routing to two profiles, the per-profile tools and models offered, a model calling an existing tool outside its allowlist (rejected, state unchanged), person-scoped memories, strangers refused once and not logged, `ping`, and the system prompt content. Also: a typo in a tool pattern fails startup, and `modules.notes` fails with a pointer to `modules.memory`. |
 | `chat/signalcli` | The test binary doubles as a fake signal-cli (`TestMain` + `BODI_FAKE_SIGNAL_CLI`) speaking JSON-RPC on stdio. Covers envelope conversion (mentions with astral-plane emoji, quotes, reactions, DMs, delivery receipts dropped, read receipts passed on), argv, a handler that replies from inside the handler, process exit and restart, RPC errors, and linked-device sync filtering. |
 | `bot` | Unrouted groups ignored and not logged; messages arriving mid-run batched into one run with history bounded by log id; `addressed` vs `auto` + `NO_REPLY`. |
+| `modules/memory` | Moving notes over (ids kept, tables dropped); who sees which memory in direct chats, the group a memory came from and other groups; hidden ids look missing; children and household memories; caps; consolidation with a fake model: the prompt, operations outside the chat's scope dropped, explicit memories never deleted, duplicates dropped, no call without new messages from people, cursor unmoved on failure, profiles without memory skipped, a backlog spread over nights. |
 | `agent` | Glob selection, typo detection, name validation, allowlist enforcement, panic and bad-argument handling, the last step without tools, UTF-8-safe truncation. |
-| Others | `config` (validation, prompt files), `profile` (routing precedence), `sched` (daily times across days, panics recorded, intervals), `store` (seeding, settings seeded once, history bounds), `meals` (safety verdict), plus mealer's tests for norish, mirror, classify and mealstore. |
+| Others | `config` (validation, prompt files), `profile` (routing precedence), `sched` (daily times across days, panics recorded, intervals), `store` (seeding, settings seeded once, history bounds), `reminders`, `meals` (safety verdict), plus mealer's tests for norish, mirror, classify and mealstore. |
 
 The suite passes with `-race` (needs cgo; `nix shell nixpkgs#gcc`).
 
@@ -237,9 +239,9 @@ The suite passes with `-race` (needs cgo; `nix shell nixpkgs#gcc`).
       household.members = [ { name = "Arnar"; chat_id = "\${ARNAR_ACI}"; } ];
       profiles = [
         { name = "meals"; conversations = [ "group:\${MATUR_GROUP_ID}" ]; prompt_file = ./prompts/meals.md; tools = [ "meals.*" "people.list" ]; }
-        { name = "assistant"; conversations = [ "dm:*" ]; prompt_file = ./prompts/assistant.md; tools = [ "notes.*" "people.*" ]; }
+        { name = "assistant"; conversations = [ "dm:*" ]; prompt_file = ./prompts/assistant.md; tools = [ "memory.*" "people.*" ]; }
       ];
-      modules = { meals = { diet = "vegetarian"; classify_model = "…"; }; notes = { }; };
+      modules = { meals = { diet = "vegetarian"; classify_model = "…"; }; memory = { consolidate_model = "…"; }; };
     };
   };
 }

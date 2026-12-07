@@ -36,10 +36,10 @@ profiles:
   - name: assistant
     conversations: ["dm:*"]
     prompt: You are the ASSISTANT profile.
-    tools: ["notes.*", "people.whoami"]
+    tools: ["memory.*", "people.whoami"]
 modules:
   meals: {diet: vegetarian}
-  notes:
+  memory:
 `
 
 // script is a fake model that behaves differently per profile and records
@@ -67,7 +67,7 @@ func script() *fake.Model {
 		case strings.Contains(sys, "MEALS") && strings.Contains(text, "dal"):
 			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "1", Name: "meals__search_recipes", Arguments: `{"query":"dal"}`}}}, nil
 		case strings.Contains(text, "remember"):
-			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "2", Name: "notes__remember", Arguments: `{"text":"likes tea"}`}}}, nil
+			return &llm.Response{ToolCalls: []llm.ToolCall{{ID: "2", Name: "memory__save", Arguments: `{"text":"Arnar likes tea"}`}}}, nil
 		case strings.Contains(text, "vegan"):
 			// A prompt-injected or confused model reaching for a tool the
 			// assistant profile doesn't have.
@@ -94,7 +94,7 @@ func TestEndToEndConsole(t *testing.T) {
 		"@bodi any dal recipes?", // meals profile, uses its tool
 		"@bodi ping",
 		"/dm",
-		"please remember I like tea", // assistant profile, person-scoped note
+		"please remember I like tea", // assistant profile, person-scoped memory
 		"make the household vegan",   // assistant can't reach meals.set_diet
 		"/as Stranger",
 		"hi", // not a household member
@@ -115,7 +115,7 @@ func TestEndToEndConsole(t *testing.T) {
 	for _, want := range []string{
 		"meals: no recipes match", // tagged [matur] or not, depending on timing
 		"pong 🏓",
-		"bodi → Arnar: assistant: saved note 1",
+		"bodi → Arnar: assistant: saved memory 1",
 		`bodi → Arnar: assistant: error: there is no tool named "meals__set_diet"`,
 		"bodi → Stranger: Hi! I only talk to members of my household.",
 	} {
@@ -137,7 +137,7 @@ func TestEndToEndConsole(t *testing.T) {
 	if g := strings.Join(dedup(offered["meal-model"]), ","); g != "meals__get_recipe,meals__search_recipes,meals__set_diet,meals__status,people__list" {
 		t.Errorf("meals profile offered %s", g)
 	}
-	if g := strings.Join(dedup(offered["default-model"]), ","); g != "notes__forget,notes__list,notes__remember,people__whoami" {
+	if g := strings.Join(dedup(offered["default-model"]), ","); g != "memory__forget,memory__list,memory__save,memory__update,people__whoami" {
 		t.Errorf("assistant profile offered %s", g)
 	}
 
@@ -146,9 +146,10 @@ func TestEndToEndConsole(t *testing.T) {
 	if _, err := a.Store.Setting(ctx, "meals.diet", &diet); err != nil || diet != "vegetarian" {
 		t.Errorf("diet = %q, %v: the assistant must not be able to change it", diet, err)
 	}
-	var notes int
-	if err := a.DB.QueryRow(`SELECT COUNT(*) FROM notes n JOIN persons p ON p.id = n.person_id WHERE p.name = 'Arnar' AND n.profile = 'assistant'`).Scan(&notes); err != nil || notes != 1 {
-		t.Errorf("notes for Arnar = %d, %v", notes, err)
+	var mems int
+	if err := a.DB.QueryRow(`SELECT COUNT(*) FROM memories m JOIN persons p ON p.id = m.person_id
+		WHERE p.name = 'Arnar' AND m.scope = 'person' AND m.source = 'explicit' AND m.profile = 'assistant'`).Scan(&mems); err != nil || mems != 1 {
+		t.Errorf("memories for Arnar = %d, %v", mems, err)
 	}
 	// The stranger's DM is not logged; the unaddressed group message is.
 	var strangers, group int
@@ -183,7 +184,7 @@ func TestEndToEndConsole(t *testing.T) {
 func TestUnknownToolPatternFailsStartup(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "bodi.yaml")
-	bad := strings.Replace(fmt.Sprintf(testConfig, dir), `"notes.*"`, `"note.*"`, 1)
+	bad := strings.Replace(fmt.Sprintf(testConfig, dir), `"memory.*"`, `"memories.*"`, 1)
 	if err := os.WriteFile(cfgPath, []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestUnknownToolPatternFailsStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err == nil || !strings.Contains(err.Error(), `profile assistant: tool pattern "note.*" matches no tool`) {
+	if err == nil || !strings.Contains(err.Error(), `profile assistant: tool pattern "memories.*" matches no tool`) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -208,4 +209,21 @@ func dedup(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func TestNotesModuleRenamed(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bodi.yaml")
+	old := strings.Replace(fmt.Sprintf(testConfig, dir), "  memory:\n", "  notes:\n", 1)
+	if err := os.WriteFile(cfgPath, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil || !strings.Contains(err.Error(), "now modules.memory") {
+		t.Fatalf("err = %v", err)
+	}
 }

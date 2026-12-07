@@ -36,7 +36,7 @@ profiles:
     images: 0
 modules:
   meals: {diet: vegan}
-  notes:
+  memory:
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ modules:
 	if *cfg.Profiles[0].Images != 4 || *cfg.Profiles[2].Images != 0 {
 		t.Errorf("images = %d, %d; want default 4 and explicit 0", *cfg.Profiles[0].Images, *cfg.Profiles[2].Images)
 	}
-	if _, ok := cfg.Modules["notes"]; !ok {
+	if _, ok := cfg.Modules["memory"]; !ok {
 		t.Error("empty module section should still enable the module")
 	}
 	if cfg.Signal.ConfigDir != filepath.Join(cfg.DataDir, "signal-cli") {

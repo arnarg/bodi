@@ -17,12 +17,12 @@ sql:
         out: "internal/modules/meals/mealstore/queries"
         emit_pointers_for_null_types: true
   - engine: "sqlite"
-    schema: ["internal/database/migrations", "internal/modules/notes/migrations"]
-    queries: "internal/modules/notes/query.sql"
+    schema: ["internal/database/migrations", "internal/modules/memory/migrations"]
+    queries: "internal/modules/memory/query.sql"
     gen:
       go:
-        package: "notesdb"
-        out: "internal/modules/notes/notesdb"
+        package: "memorydb"
+        out: "internal/modules/memory/memorydb"
         emit_pointers_for_null_types: true
   - engine: "sqlite"
     schema: ["internal/database/migrations", "internal/modules/reminders/migrations"]

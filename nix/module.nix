@@ -85,11 +85,11 @@ in
           ];
           profiles = [
             { name = "meals"; conversations = [ "group:…" ]; prompt_file = ./prompts/meals.md; tools = [ "meals.*" "people.list" ]; }
-            { name = "assistant"; conversations = [ "dm:*" ]; prompt_file = ./prompts/assistant.md; tools = [ "notes.*" "people.*" "meals.search_recipes" "meals.get_recipe" ]; }
+            { name = "assistant"; conversations = [ "dm:*" ]; prompt_file = ./prompts/assistant.md; tools = [ "memory.*" "people.*" "meals.search_recipes" "meals.get_recipe" ]; }
           ];
           modules = {
             meals = { diet = "vegetarian"; classify_model = "…"; };
-            notes = { };
+            memory = { consolidate_model = "…"; };
           };
         }
       '';

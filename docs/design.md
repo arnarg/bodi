@@ -100,7 +100,7 @@ and Signal state that isn't encrypted at rest (§8).
 │           history (message log) → model ⇄ tools (profile's allowlist)     │
 │        │                                                                  │
 │        ▼                                                                  │
-│  modules ── people · notes · meals · reminders   tools, jobs, prompt ctx  │
+│  modules ── people · memory · meals · reminders  tools, jobs, prompt ctx  │
 │                                                                           │
 │  core store: persons, household settings, message log, agent runs        │
 │  sched: module jobs (interval or daily HH:MM)                             │
@@ -307,7 +307,7 @@ is unread.
 | Module | Tools | Jobs | Docs |
 |---|---|---|---|
 | `people` (always on) | `people.list`, `people.whoami` | – | [modules/people.md](modules/people.md) |
-| `notes` | `notes.remember` ✎, `notes.list`, `notes.forget` ✎ | – | [modules/notes.md](modules/notes.md) |
+| `memory` | `memory.save` ✎, `memory.update` ✎, `memory.forget` ✎, `memory.list` | `memory.consolidate` | [modules/memory.md](modules/memory.md) |
 | `meals` | `meals.status`, `meals.search_recipes`, `meals.get_recipe`, `meals.set_diet` ✎ | `meals.sync` | [modules/meals.md](modules/meals.md), [spec](modules/meals-spec.md) |
 | `reminders` | `reminders.add` ✎, `reminders.list`, `reminders.update` ✎, `reminders.snooze` ✎, `reminders.done` ✎, `reminders.cancel` ✎ | `reminders.dispatch` | [modules/reminders.md](modules/reminders.md) |
 
@@ -327,7 +327,7 @@ tool calls → results → … → answer.
   anything else, even a tool that exists in another profile, gets
   `error: there is no tool named …` and is never executed.
 - **Tools act as the sender.** `agent.Env.Person` is the resolved sender
-  of the triggering message. Person-scoped tools (notes) use it and never
+  of the triggering message. Person-scoped tools (memory, reminders) use it and never
   take a person as an argument, so the model can't act as someone else.
   Tools can also check `Person.Role`; e.g. only adults may change the
   household diet.

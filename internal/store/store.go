@@ -283,6 +283,7 @@ type LoggedMessage struct {
 	ID          int64
 	AuthorID    string
 	AuthorName  string
+	PersonID    int64 // 0 for the bot and strangers
 	SentTS      int64
 	Outgoing    bool
 	Kind        string
@@ -309,6 +310,41 @@ func (s *Store) RecentMessages(ctx context.Context, transport, conversationID st
 	out := make([]LoggedMessage, len(rows))
 	for i, r := range rows {
 		out[len(rows)-1-i] = toLogged(r)
+	}
+	return out, nil
+}
+
+// LoggedConversation is one conversation in the message log.
+type LoggedConversation struct {
+	Transport      string
+	ConversationID string
+	MaxID          int64  // newest message id
+	Profile        string // profile the newest message was logged under
+}
+
+// Conversations lists every conversation in the message log.
+func (s *Store) Conversations(ctx context.Context) ([]LoggedConversation, error) {
+	rows, err := s.q.LoggedConversations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LoggedConversation, len(rows))
+	for i, r := range rows {
+		out[i] = LoggedConversation{Transport: r.Transport, ConversationID: r.ConversationID, MaxID: r.MaxID, Profile: r.Profile}
+	}
+	return out, nil
+}
+
+// MessagesAfter returns up to limit messages of a conversation with ids
+// above afterID, oldest first.
+func (s *Store) MessagesAfter(ctx context.Context, transport, conversationID string, afterID int64, limit int) ([]LoggedMessage, error) {
+	rows, err := s.q.MessagesAfter(ctx, queries.MessagesAfterParams{Transport: transport, ConversationID: conversationID, ID: afterID, Limit: int64(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LoggedMessage, len(rows))
+	for i, r := range rows {
+		out[i] = toLogged(r)
 	}
 	return out, nil
 }
@@ -373,7 +409,7 @@ func toLogged(r queries.Message) LoggedMessage {
 	var att []chat.Attachment
 	_ = json.Unmarshal([]byte(r.AttachmentsJson), &att) // written by RecordMessage; '[]' when none
 	return LoggedMessage{
-		ID: r.ID, AuthorID: r.AuthorID, AuthorName: r.AuthorName, SentTS: r.SentTs, Outgoing: r.Direction == "out",
+		ID: r.ID, AuthorID: r.AuthorID, AuthorName: r.AuthorName, PersonID: derefI(r.PersonID), SentTS: r.SentTs, Outgoing: r.Direction == "out",
 		Kind: r.Kind, Body: r.Body, ReplyToTS: derefI(r.ReplyToTs), ReplyToAuth: deref(r.ReplyToAuthor),
 		Reaction: deref(r.ReactionEmoji), TargetTS: derefI(r.ReactionTargetTs), TargetAuth: deref(r.ReactionTargetAuthor),
 		Removed: r.ReactionRemoved != 0, Attachments: att,

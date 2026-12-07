@@ -9,7 +9,7 @@ Icelandic *boði*: messenger.
 
 - **Profiles** bind conversations (`group:<id>`, `dm:<name>`, `dm:*`) to a
   prompt, a model, a reply policy and a tool allowlist.
-- **Modules** (`people`, `notes`, `meals`, `reminders`) contribute tools, jobs and
+- **Modules** (`people`, `memory`, `meals`, `reminders`) contribute tools, jobs and
   prompt context, and own their tables.
 - **signal-cli** runs as a supervised child process over stdio JSON-RPC,
   so nothing listens on a port.

@@ -50,11 +50,15 @@ profiles:
   - name: assistant
     conversations: ["dm:*"]
     prompt_file: prompts/assistant.md
-    tools: ["notes.*", "people.*", "reminders.*", "meals.search_recipes", "meals.get_recipe"]
+    tools: ["memory.*", "people.*", "reminders.*", "meals.search_recipes", "meals.get_recipe"]
 
 # A module is enabled when its section is present (empty is fine).
 modules:
-  notes:
+  memory:
+    max_per_person: 200 # default
+    max_household: 200 # default
+    consolidate_model: "" # e.g. a cheap model id; nightly learning from chats, empty = off
+    consolidate_at: "03:30" # default; household time
   reminders:
     max_per_person: 100 # default
     follow_up_after: 1h # default; for reminders set with follow_up (and the default gap between follow-ups)

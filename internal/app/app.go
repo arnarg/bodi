@@ -26,7 +26,7 @@ import (
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/modules/meals"
-	"github.com/arnarg/bodi/internal/modules/notes"
+	"github.com/arnarg/bodi/internal/modules/memory"
 	"github.com/arnarg/bodi/internal/modules/people"
 	"github.com/arnarg/bodi/internal/modules/reminders"
 	"github.com/arnarg/bodi/internal/profile"
@@ -38,7 +38,7 @@ import (
 // the rest are enabled by a section under `modules:`.
 var Factories = map[string]module.Factory{
 	"people":    people.New,
-	"notes":     notes.New,
+	"memory":    memory.New,
 	"meals":     meals.New,
 	"reminders": reminders.New,
 }
@@ -129,6 +129,9 @@ func (a *App) init(ctx context.Context, opts Options) error {
 
 	names := slices.Clone(alwaysOn)
 	for name := range cfg.Modules {
+		if name == "notes" {
+			return fmt.Errorf("modules.notes: the notes module is now modules.memory (tools memory.*); its notes are moved over on the first start")
+		}
 		if _, ok := Factories[name]; !ok {
 			return fmt.Errorf("modules.%s: unknown module (have: %s)", name, factoryNames())
 		}

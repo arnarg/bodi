@@ -412,6 +412,113 @@ func (q *Queries) ListPersons(ctx context.Context) ([]Person, error) {
 	return items, nil
 }
 
+const loggedConversations = `-- name: LoggedConversations :many
+SELECT transport, conversation_id, CAST(MAX(id) AS INTEGER) AS max_id, profile
+FROM messages
+GROUP BY transport, conversation_id
+ORDER BY transport, conversation_id
+`
+
+type LoggedConversationsRow struct {
+	Transport      string
+	ConversationID string
+	MaxID          int64
+	Profile        string
+}
+
+// Each logged conversation with its newest message id, and the profile
+// that message was logged under (SQLite takes bare columns from the MAX row).
+func (q *Queries) LoggedConversations(ctx context.Context) ([]LoggedConversationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, loggedConversations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LoggedConversationsRow
+	for rows.Next() {
+		var i LoggedConversationsRow
+		if err := rows.Scan(
+			&i.Transport,
+			&i.ConversationID,
+			&i.MaxID,
+			&i.Profile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messagesAfter = `-- name: MessagesAfter :many
+SELECT id, transport, conversation_id, author_id, sent_ts, direction, person_id, author_name, kind, body, reply_to_author, reply_to_ts, reaction_emoji, reaction_target_author, reaction_target_ts, reaction_removed, attachments_json, mentions_bot, profile, created_at FROM messages
+WHERE transport = ? AND conversation_id = ? AND id > ?
+ORDER BY id
+LIMIT ?
+`
+
+type MessagesAfterParams struct {
+	Transport      string
+	ConversationID string
+	ID             int64
+	Limit          int64
+}
+
+func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, messagesAfter,
+		arg.Transport,
+		arg.ConversationID,
+		arg.ID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ID,
+			&i.Transport,
+			&i.ConversationID,
+			&i.AuthorID,
+			&i.SentTs,
+			&i.Direction,
+			&i.PersonID,
+			&i.AuthorName,
+			&i.Kind,
+			&i.Body,
+			&i.ReplyToAuthor,
+			&i.ReplyToTs,
+			&i.ReactionEmoji,
+			&i.ReactionTargetAuthor,
+			&i.ReactionTargetTs,
+			&i.ReactionRemoved,
+			&i.AttachmentsJson,
+			&i.MentionsBot,
+			&i.Profile,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticesBySentTS = `-- name: NoticesBySentTS :many
 SELECT id, transport, conversation_id, sent_ts, module, person_id, created_at FROM notices WHERE transport = ? AND sent_ts = ? AND person_id = ?
 `

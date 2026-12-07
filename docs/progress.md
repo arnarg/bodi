@@ -63,6 +63,16 @@
 | Console `/attach` knows audio extensions | ✅ | Go's built-in MIME table has none |
 | Tried against a real audio model and Signal voice notes | ⏳ | Check the content type Signal Android/iOS voice notes arrive with (expected `audio/aac`) and Icelandic transcription quality |
 
+## 2026-12-07: memory ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `memory` module replaces `notes`: person and household scopes, `save` / `update` / `forget` / `list` | ✅ | A memory is never shown in a conversation that hasn't already seen it: person memories only in the owner's direct chats and the group they were saved in |
+| Notes moved over by the first migration | ✅ | Ids, owner, text, profile and date kept; `notes` and `goose_notes` dropped. `modules.notes` in a config fails startup with a pointer to `modules.memory` |
+| The model saves lasting facts unasked and updates instead of duplicating | ⏳ | Prompt guidance only; watch with a real model that it saves the right things and doesn't save chatter |
+| `memory.consolidate` nightly job: per-conversation cursor, strict-JSON operations checked in code | ✅ | Direct chats only touch the owner's memories, groups only household ones; only inferred memories can be deleted |
+| Consolidation against a real model | ⏳ | Set `consolidate_model`; check the first backfill (every existing chat, ≤ 2000 messages per conversation per night) in `agent_runs` |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the
