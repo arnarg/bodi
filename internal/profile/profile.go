@@ -25,7 +25,10 @@ type Profile struct {
 	MaxSteps  int
 	Images    int // newest images shown to the model per run
 	Strangers bool
-	Groups    []string // group ids bound to this profile
+	// TriggerReaction is the emoji (chat.BaseEmoji) that addresses the bot
+	// when reacted to a message; "" when off.
+	TriggerReaction string
+	Groups          []string // group ids bound to this profile
 }
 
 // Router maps conversations to profiles.
@@ -47,6 +50,7 @@ func Build(cfg *config.Config, reg *agent.Registry) (*Router, error) {
 		p := &Profile{
 			Name: pc.Name, System: strings.TrimSpace(pc.Prompt), Model: pc.Model, Tools: ts, Reply: pc.Reply,
 			History: pc.History, MaxSteps: pc.MaxSteps, Images: deref(pc.Images), Strangers: pc.Strangers,
+			TriggerReaction: chat.BaseEmoji(pc.TriggerReaction),
 		}
 		if p.Model == "" {
 			p.Model = cfg.LLM.Model

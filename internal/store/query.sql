@@ -93,6 +93,13 @@ INSERT INTO agent_runs (kind, profile, conversation_id, trigger, model, input_su
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
+-- Whether a chat run has answered a message (trigger is "<author>@<ts>").
+-- name: ChatRunAnswered :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_runs
+  WHERE kind = 'chat' AND conversation_id = ? AND trigger = ? AND outcome = 'ok'
+) AS answered;
+
 -- Whether a person has written in a conversation (proof that a module may
 -- notify them there).
 -- name: PersonSpokeIn :one

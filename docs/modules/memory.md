@@ -111,7 +111,7 @@ group never changes anyone's private memories.
 memories it may change (with ids, `(inferred)` marked), the reference
 memories, and up to 200 new messages as `[date time] Name: text` (bodi's
 own lines as `bodi: …`, photos as `[photo]`, voice messages as their
-transcript). It answers in strict JSON:
+transcript; core transcribes every voice message when it arrives). It answers in strict JSON:
 
 ```json
 {"operations": [

@@ -41,7 +41,9 @@ Console commands:
 - `/react <n> <emoji>`: react to message *n*
 - `/attach <path> [caption]`: send a file (images are shown to the model; voice messages (.aac, .m4a, .mp3, …) are transcribed when `llm.transcribe.model` is set)
 
-`@bodi` addresses the bot in a group, and `ping` works without a model.
+`@bodi` addresses the bot in a group (so do a voice message starting with
+its name and, when the profile sets `trigger_reaction`, `/react <n> 🤖`),
+and `ping` works without a model.
 
 - After changing a migration or a `query.sql`, run `go tool sqlc generate`
   (the generated code is committed).

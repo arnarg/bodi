@@ -11,6 +11,10 @@ data_dir: data
 listen_addr: 127.0.0.1:8091 # /healthz
 timezone: Atlantic/Reykjavik
 bot_name: bodi # how the bot refers to itself; console @-mentions use it
+# Other spellings of the name: a group voice message calling the bot by
+# name in its first three words is addressed to it. Case and accents don't
+# matter (Boði covers bodi and Bóði); list how transcription mishears it.
+bot_aliases: [Bodhi]
 
 # Shared by every profile and module. chat_id is the Signal number or ACI
 # (the console uses names). Children usually have no chat_id.
@@ -52,6 +56,7 @@ profiles:
     prompt_file: prompts/meals.md
     tools: ["meals.*", "people.list"]
     reply: addressed # addressed | always | auto
+    trigger_reaction: 🤖 # reacting with it to a message asks the bot to handle that message; unset = off
     # images: 4 # newest photos the model sees per run; 0 if the model has no image input
 
   - name: assistant

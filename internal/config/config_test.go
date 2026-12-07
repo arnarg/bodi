@@ -61,12 +61,14 @@ modules:
 func TestValidation(t *testing.T) {
 	_, err := load(t, `
 chat: {transport: signal}
+bot_aliases: ["Bo di", ""]
 household:
   members: [{name: Arnar, allergies: [kryptonite]}, {name: arnar}]
 profiles:
   - name: a
     conversations: ["group:x", "dm:Nobody", "chat:y", "group:*"]
     reply: sometimes
+    trigger_reaction: robot
   - name: a
     conversations: ["group:x"]
   - conversations: ["dm:*"]
@@ -81,6 +83,9 @@ profiles:
 		`conversation "chat:y"`,
 		`groups must be named explicitly`,
 		`reply "sometimes"`,
+		`trigger_reaction "robot": want an emoji`,
+		`bot_aliases: "Bo di": want one word`,
+		`bot_aliases: "": want one word`,
 		`duplicate name "a"`,
 		`"group:x" is already bound to profile a`,
 		`profiles[2]: name is required`,

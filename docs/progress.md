@@ -75,6 +75,15 @@
 | `memory.consolidate` nightly job: per-conversation cursor, strict-JSON operations checked in code | ✅ | Direct chats only touch the owner's memories, groups only household ones; only inferred memories can be deleted |
 | Consolidation against a real model | ⏳ | Set `consolidate_model`; check the first backfill (every existing chat, ≤ 2000 messages per conversation per night) in `agent_runs` |
 
+## 2026-12-07: addressing the bot without typing ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| Voice messages transcribed when they arrive, in every bound conversation | ✅ | Before, only those a run's history happened to include were, so the nightly memory job saw the rest as `[file]`. Strangers' voice messages too (context only) |
+| A group voice message that calls the bot by name in its first three words is addressed; `bot_aliases` for other spellings | ✅ | Case and accents folded (`Bóði` → `bodi`) |
+| `trigger_reaction` per profile: reacting with it (e.g. 🤖) to a message has the bot answer that message | ✅ | On behalf of its author; quoted in the reply; pinned into the history when older than the window; not answered twice (checked against `agent_runs.trigger`) |
+| How Voxtral spells "Boði" in Icelandic and English voice notes | ⏳ | Check `transcribe` runs in `agent_runs` and add what it writes to `bot_aliases` |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

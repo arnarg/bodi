@@ -471,7 +471,7 @@ func TestVoiceMessagesAreTranscribedOnce(t *testing.T) {
 
 	// The transcript is kept: the next run doesn't transcribe again.
 	p := b.Router.Profiles()[0]
-	if _, err := b.history(context.Background(), p, g, 1<<40); err != nil {
+	if _, err := b.history(context.Background(), p, g, 1<<40, nil); err != nil {
 		t.Fatal(err)
 	}
 	if transcribed != 1 {
@@ -496,5 +496,157 @@ func TestVoiceMessagesWithoutTranscribeModel(t *testing.T) {
 	}
 	if got := model.LastCall().Messages[1].Content; got != "Arnar: [sent a voice message (you can't listen to it)] @bodi listen" {
 		t.Errorf("history = %q", got)
+	}
+}
+
+func TestVoiceMessagesAreTranscribedOnArrival(t *testing.T) {
+	g := chat.GroupConversation("g1")
+	voice := func(from string, ts int64, id string) chat.Message {
+		m := msg(g, from, ts, "", false)
+		m.Attachments = []chat.Attachment{{ID: id, ContentType: "audio/aac", Size: 3}}
+		return m
+	}
+	said := map[string]string{
+		"v1": "Grandma comes on Sunday.",
+		"v2": "Hæ Boði, what's for dinner?",  // calls the bot by name
+		"v3": "We should ask bodi about it.", // talks about the bot, too late to address it
+		"v4": "Bodhi, add milk to the list.", // an alias, from someone outside the household
+	}
+	files := map[string][]byte{}
+	for id := range said {
+		files[id] = []byte(id)
+	}
+	tr := &scripted{
+		msgs:  []chat.Message{voice("u-arnar", 1, "v1"), voice("u-ally", 2, "v2"), voice("u-arnar", 3, "v3"), voice("u-guest", 4, "v4")},
+		files: files,
+	}
+	model := &fake.Model{
+		Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+			return &llm.Response{Content: "Fish!"}, nil
+		},
+		TranscribeFunc: func(_ string, a llm.Audio) (*llm.Transcription, error) {
+			return &llm.Transcription{Text: said[string(a.Data)]}, nil
+		},
+	}
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}})
+	b.Transcriber, b.TranscribeModel, b.Aliases = model, "stt", []string{"Bodhi"}
+	if err := b.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Every voice message is in the log as text, answered or not.
+	rows, err := b.Store.DB().Query(`SELECT attachments_json FROM messages ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var js string
+		var atts []chat.Attachment
+		if err := rows.Scan(&js); err != nil {
+			t.Fatal(err)
+		}
+		_ = json.Unmarshal([]byte(js), &atts)
+		if len(atts) == 1 {
+			got = append(got, atts[0].Transcript)
+		}
+	}
+	rows.Close()
+	if want := []string{said["v1"], said["v2"], said["v3"], said["v4"]}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("transcripts = %q, want %q", got, want)
+	}
+	// Only Ally's message, which calls bodi by name, is answered.
+	if len(tr.sent) != 1 || tr.sent[0].Text != "Fish!" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+	if !strings.Contains(model.LastCall().Messages[0].Content, "You're answering Ally") {
+		t.Errorf("system prompt = %q", model.LastCall().Messages[0].Content)
+	}
+}
+
+func TestCallsBot(t *testing.T) {
+	b := &Bot{Aliases: []string{"Boði", "Bodhi"}}
+	for text, want := range map[string]bool{
+		"Boði, remind us to buy milk":     true,
+		"bóði minntu okkur á mjólkina":    true,
+		"Hey BODI, are you there?":        true,
+		"OK so Bodhi. Lunch tomorrow?":    true,
+		"Did you tell bodi about it?":     false, // fourth word
+		"I hurt my body yesterday":        false,
+		"The bodies were on the beach":    false,
+		"":                                false,
+		"Bodi's reminders are great, eh?": true, // close enough
+	} {
+		if got := b.callsBot(text); got != want {
+			t.Errorf("callsBot(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestTriggerReactionAddressesTheBot(t *testing.T) {
+	ctx := context.Background()
+	g := chat.GroupConversation("g1")
+	react := func(from string, ts int64, target chat.MessageRef, emoji string, removed bool) chat.Message {
+		m := msg(g, from, ts, "", false)
+		m.Reaction = &chat.Reaction{Emoji: emoji, Target: target, Removed: removed}
+		return m
+	}
+	milk := chat.MessageRef{AuthorID: "u-ally", Timestamp: 1}
+	tr := &scripted{msgs: []chat.Message{
+		msg(g, "u-ally", 1, "we're out of milk", false),
+		msg(g, "u-arnar", 2, "and bread", false),
+		msg(g, "u-ally", 3, "ok", false),
+		react("u-ally", 4, milk, "👍", false),   // not the trigger emoji
+		react("u-guest", 5, milk, "🤖", false),  // not a household member
+		react("u-arnar", 6, milk, "🤖", true),   // a removal
+		react("u-arnar", 7, milk, "🤖️", false), // with a presentation selector
+	}}
+	model := &fake.Model{Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
+		return &llm.Response{Content: "Noted!"}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, TriggerReaction: "🤖", MaxSteps: 4, History: 3})
+	if err := b.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 1 || tr.sent[0].ReplyTo == nil || *tr.sent[0].ReplyTo != milk {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+	call := model.LastCall()
+	system := call.Messages[0].Content
+	for _, want := range []string{"You're answering Ally.", `Arnar reacted 🤖 to Ally's message "we're out of milk"`} {
+		if !strings.Contains(system, want) {
+			t.Errorf("system prompt lacks %q:\n%s", want, system)
+		}
+	}
+	// The message reacted to is shown even though it's older than the
+	// three newest messages (all reactions here).
+	if hist := call.Messages[1:]; len(hist) != 4 || hist[0].Content != "Ally: we're out of milk" ||
+		hist[3].Content != `[Arnar reacted 🤖️ to Ally's message "we're out of milk"]` {
+		t.Errorf("history = %+v", hist)
+	}
+	var trigger string
+	if err := b.Store.DB().QueryRow(`SELECT trigger FROM agent_runs WHERE kind = 'chat'`).Scan(&trigger); err != nil || trigger != "u-ally@1" {
+		t.Errorf("run trigger = %q, %v", trigger, err)
+	}
+
+	// An answered message isn't answered again, and the bot's own
+	// messages don't trigger a run.
+	tr.msgs = []chat.Message{
+		react("u-ally", 8, milk, "🤖", false),
+		react("u-arnar", 9, chat.MessageRef{AuthorID: "bot", Timestamp: 1001}, "🤖", false),
+	}
+	if err := b.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 1 {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+
+	// Reacting to your own message works too.
+	tr.msgs = []chat.Message{react("u-arnar", 10, chat.MessageRef{AuthorID: "u-arnar", Timestamp: 2}, "🤖", false)}
+	if err := b.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.sent) != 2 || !strings.Contains(model.LastCall().Messages[0].Content, `Arnar reacted 🤖 to their own message "and bread"`) {
+		t.Fatalf("sent = %+v", tr.sent)
 	}
 }

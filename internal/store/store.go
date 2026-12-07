@@ -427,6 +427,12 @@ type AgentRun struct {
 	Err                                                         error
 }
 
+// ChatRunAnswered reports whether a chat run in a conversation has
+// already answered the message with this trigger ("<author>@<ts>").
+func (s *Store) ChatRunAnswered(ctx context.Context, conversationID, trigger string) (bool, error) {
+	return s.q.ChatRunAnswered(ctx, queries.ChatRunAnsweredParams{ConversationID: conversationID, Trigger: trigger})
+}
+
 // RecordAgentRun stores a run; transcript is JSON-encoded.
 func (s *Store) RecordAgentRun(ctx context.Context, r AgentRun) (int64, error) {
 	tj, _ := json.Marshal(r.Transcript)

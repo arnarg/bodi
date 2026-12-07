@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/creasty/defaults"
 	"gopkg.in/yaml.v3"
@@ -31,6 +32,12 @@ type Config struct {
 	// BotName is how the bot refers to itself and how console users
 	// @-mention it. On Signal the visible name is the account's profile name.
 	BotName string `default:"bodi" yaml:"bot_name"`
+	// BotAliases are other spellings of the bot's name. A voice message
+	// in a group that calls the bot by name (or alias) in its first words
+	// is treated as addressed to it; list how transcription spells the
+	// name (e.g. Bodhi). Accents and case don't matter, so "Boði" also
+	// covers "bodi" and "Bóði".
+	BotAliases []string `yaml:"bot_aliases"`
 
 	Household Household `yaml:"household"`
 	LLM       LLM       `yaml:"llm"`
@@ -146,6 +153,11 @@ type Profile struct {
 	// sees per run (the rest are described in text). 0 for models without
 	// image input. A pointer so an explicit 0 survives the defaults pass.
 	Images *int `default:"4" yaml:"images"`
+	// TriggerReaction is an emoji (e.g. 🤖) that addresses the bot: a
+	// household member reacting with it to a message has the bot handle
+	// that message as if it had @-mentioned it. Empty: reactions never
+	// trigger a run.
+	TriggerReaction string `yaml:"trigger_reaction"`
 }
 
 // Load reads path (a missing file means all defaults) and validates.
@@ -213,6 +225,11 @@ func (c *Config) resolvePrompts(base string) error {
 
 func (c *Config) validate() error {
 	var errs []error
+	for _, a := range c.BotAliases {
+		if strings.TrimSpace(a) == "" || strings.ContainsFunc(strings.TrimSpace(a), unicode.IsSpace) {
+			errs = append(errs, fmt.Errorf("bot_aliases: %q: want one word", a))
+		}
+	}
 	seen := map[string]bool{}
 	for _, m := range c.Household.Members {
 		if m.Name == "" {
@@ -283,6 +300,9 @@ func (c *Config) validate() error {
 		}
 		if p.History < 0 || p.History > 500 {
 			errs = append(errs, fmt.Errorf("profile %s: history must be 0..500", p.Name))
+		}
+		if strings.ContainsFunc(p.TriggerReaction, func(r rune) bool { return r < 0x80 }) {
+			errs = append(errs, fmt.Errorf("profile %s: trigger_reaction %q: want an emoji", p.Name, p.TriggerReaction))
 		}
 		if p.Images != nil && (*p.Images < 0 || *p.Images > 16) {
 			errs = append(errs, fmt.Errorf("profile %s: images must be 0..16", p.Name))

@@ -62,6 +62,17 @@ type Reaction struct {
 	Removed bool
 }
 
+// BaseEmoji is an emoji without skin tones or presentation selectors
+// (U+FE0F), so "❤️" and "❤", or "👍🏽" and "👍", compare equal.
+func BaseEmoji(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\uFE0F' || r >= 0x1F3FB && r <= 0x1F3FF {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+}
+
 // ReadReceipt says the sender has read the bot's messages with these sent
 // timestamps. Signal doesn't say in which conversation.
 type ReadReceipt struct {

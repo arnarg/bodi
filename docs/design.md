@@ -206,13 +206,30 @@ logged**. bodi logs its id and title once, so you can bind it.
 
 | Policy | The agent runs when… |
 |---|---|
-| `addressed` (default) | the bot is @-mentioned or quote-replied, or it's a direct chat |
+| `addressed` (default) | the bot is @-mentioned or quote-replied, a voice message calls it by name, someone reacts to a message with the profile's `trigger_reaction`, or it's a direct chat |
 | `always` | any message arrives |
 | `auto` | any message arrives, and the model may answer exactly `NO_REPLY` to stay silent |
 
 Every message in a bound conversation is logged, whether or not it
 triggers a run, so the agent always has the conversation as context.
-Reactions are logged and shown to the model, but never trigger a run.
+Reactions are logged and shown to the model, but never trigger a run,
+except the profile's `trigger_reaction` (e.g. 🤖).
+
+Voice messages can't @-mention, so two more ways address the bot:
+
+- **By name.** A group voice message whose first three words include
+  `bot_name` or one of `bot_aliases` ("Boði, remind us…", "Hey Bodi, …")
+  is addressed. Aliases cover how transcription spells the name; case and
+  accents don't matter. Later in a message it's more likely talk *about*
+  the bot, so it doesn't count.
+- **By reaction.** A household member reacting with `trigger_reaction`
+  to any logged message (a voice message, a photo, an old text) has the
+  bot handle that message as if it had mentioned it: answering its
+  author, quoting it in the reply, and with it in the history however
+  old it is. A message a run has already answered isn't answered again.
+
+Every voice message is transcribed when it arrives, not only when a run
+needs it, so the memory module's nightly job reads what was said.
 `ping` (or `@bodi ping`) is answered without a model, as a cheap liveness
 check.
 

@@ -17,7 +17,7 @@ import (
 
 // systemPrompt is the profile's own prompt followed by core context and
 // the context of every module the profile has tools from.
-func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.Env) (string, error) {
+func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.Env, trigger item) (string, error) {
 	var sb strings.Builder
 	if p.System != "" {
 		sb.WriteString(p.System)
@@ -34,6 +34,14 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 			title = "the household group"
 		}
 		fmt.Fprintf(&sb, "- This is the group chat %q. You're answering %s.\n", title, env.Person.Name)
+	}
+	if r, t := trigger.reactor, trigger.target; r != nil && t != nil {
+		whose := firstNonEmpty(t.AuthorName, "someone") + "'s"
+		if t.PersonID == r.ID {
+			whose = "their own"
+		}
+		fmt.Fprintf(&sb, "- %s reacted %s to %s message %q: handle that message as if it had mentioned you. Your reply quotes it.\n",
+			r.Name, p.TriggerReaction, whose, truncate(describeBody(*t), 200))
 	}
 	persons, err := b.Store.Persons(ctx)
 	if err != nil {
@@ -55,6 +63,9 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 	sb.WriteString("- This is a phone chat: keep replies short, plain text, no markdown tables or headings.\n")
 	if len(p.Tools.Tools()) > 0 {
 		sb.WriteString("- Use your tools for facts instead of guessing; never invent tool results.\n")
+	}
+	if p.TriggerReaction != "" {
+		fmt.Fprintf(&sb, "- A %s reaction to a message asks you to handle that message.\n", p.TriggerReaction)
 	}
 	if p.Reply == config.ReplyAuto && !env.Conversation.Direct {
 		fmt.Fprintf(&sb, "- You see every message in this group. If the latest messages don't need anything from you, answer exactly %s.\n", NoReply)
@@ -108,13 +119,22 @@ const maxImageBytes = 8 << 20
 // history renders the conversation's recent log as model messages. The
 // newest p.Images images are attached to their messages; older ones and
 // other files are only described.
-func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Conversation, upTo int64) ([]llm.Message, error) {
-	if p.History == 0 {
-		return nil, nil
+//
+// pinned, when set, is a message the run answers (one a trigger reaction
+// pointed at); it is put first when it is older than the recent messages.
+func (b *Bot) history(ctx context.Context, p *profile.Profile, conv chat.Conversation, upTo int64, pinned *store.LoggedMessage) ([]llm.Message, error) {
+	var logged []store.LoggedMessage
+	if p.History > 0 {
+		var err error
+		if logged, err = b.Store.RecentMessages(ctx, b.Transport.Name(), conv.ID, upTo, p.History); err != nil {
+			return nil, err
+		}
 	}
-	logged, err := b.Store.RecentMessages(ctx, b.Transport.Name(), conv.ID, upTo, p.History)
-	if err != nil {
-		return nil, err
+	if pinned != nil && !slices.ContainsFunc(logged, func(m store.LoggedMessage) bool { return m.ID == pinned.ID }) {
+		logged = append([]store.LoggedMessage{*pinned}, logged...)
+	}
+	if len(logged) == 0 {
+		return nil, nil
 	}
 	byTS := map[int64]store.LoggedMessage{}
 	for _, m := range logged {

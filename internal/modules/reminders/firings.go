@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/modules/reminders/remindersdb"
 )
@@ -38,12 +39,7 @@ const (
 // dismissed, snooze, or "" (ignored). Skin tones and emoji presentation
 // selectors don't matter.
 func reactionAction(emoji string) string {
-	e := strings.Map(func(r rune) rune {
-		if r == '️' || r >= 0x1F3FB && r <= 0x1F3FF {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(emoji))
+	e := chat.BaseEmoji(emoji)
 	switch e {
 	case "👍", "✅", "✔", "☑", "❤", "👌", "💪":
 		return outcomeDone

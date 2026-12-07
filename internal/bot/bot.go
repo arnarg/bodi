@@ -46,9 +46,12 @@ type Bot struct {
 	Transcriber     llm.Transcriber
 	TranscribeModel string
 	BotName         string
-	Location        *time.Location
-	Log             *slog.Logger
-	Now             func() time.Time
+	// Aliases are other spellings of BotName that address the bot at the
+	// start of a voice message (config bot_aliases).
+	Aliases  []string
+	Location *time.Location
+	Log      *slog.Logger
+	Now      func() time.Time
 
 	mu        sync.Mutex
 	ctx       context.Context
@@ -63,6 +66,11 @@ type item struct {
 	logID  int64 // row id in the message log
 	person domain.Person
 	known  bool
+	// reactor is set once a trigger reaction (Profile.TriggerReaction) is
+	// resolved: msg, person and target are then the message it asks the
+	// bot to handle, and logID stays the reaction's.
+	reactor *domain.Person
+	target  *store.LoggedMessage
 }
 
 type worker struct {
@@ -127,17 +135,25 @@ func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
 	if err != nil {
 		return fmt.Errorf("record message: %w", err)
 	}
-	if !fresh || (!known && !p.Strangers) {
+	if !fresh {
 		return nil
 	}
 	if m.Reaction != nil {
-		if known {
-			b.routeReaction(ctx, p, m, person)
+		if !known {
+			return nil
 		}
-		return nil // reactions are context for later runs, not triggers
+		b.routeReaction(ctx, p, m, person)
+		if p.TriggerReaction != "" && !m.Reaction.Removed && chat.BaseEmoji(m.Reaction.Emoji) == p.TriggerReaction {
+			// Resolved by the worker, after messages queued before it.
+			b.enqueue(m.Conversation, p, item{msg: m, logID: logID, person: person, known: true})
+		}
+		return nil // other reactions are context for later runs, not triggers
 	}
 	if m.Text == "" && len(m.Attachments) == 0 {
 		return nil
+	}
+	if !known && !p.Strangers && !(b.canTranscribe() && hasAudio(m.Attachments)) {
+		return nil // context only; voice messages still go to the worker to be transcribed
 	}
 	b.enqueue(m.Conversation, p, item{msg: m, logID: logID, person: person, known: known})
 	return nil
@@ -203,7 +219,18 @@ func (b *Bot) safeProcess(ctx context.Context, w *worker, batch []item) {
 func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 	p := w.profile
 	trigger := -1
-	for i, it := range batch {
+	for i := range batch {
+		it := &batch[i]
+		if it.msg.Reaction != nil {
+			if b.resolveReaction(ctx, p, it) {
+				trigger = i
+			}
+			continue
+		}
+		b.transcribeNew(ctx, p, it)
+		if !it.known && !p.Strangers {
+			continue // logged as context, never answered
+		}
 		if it.msg.Addressed || p.Reply == config.ReplyAlways || p.Reply == config.ReplyAuto {
 			trigger = i
 		}
@@ -214,8 +241,8 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 	tm := batch[trigger]
 	conv := tm.msg.Conversation
 	var replyTo *chat.MessageRef
-	if !conv.Direct && trigger < len(batch)-1 || !conv.Direct && len(w.queue) > 0 {
-		replyTo = &tm.msg.Ref // the group has moved on: quote what we're answering
+	if tm.reactor != nil || !conv.Direct && trigger < len(batch)-1 || !conv.Direct && len(w.queue) > 0 {
+		replyTo = &tm.msg.Ref // the group has moved on, or a reaction asked: quote what we're answering
 	}
 
 	if isPing(tm.msg.Text, b.botName()) {
@@ -226,11 +253,11 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 	defer func() { _ = b.Transport.Typing(context.WithoutCancel(ctx), conv, false) }()
 
 	env := agent.Env{Profile: p.Name, Conversation: conv, Person: tm.person, Now: b.now(), Location: b.loc()}
-	system, err := b.systemPrompt(ctx, p, env)
+	system, err := b.systemPrompt(ctx, p, env, tm)
 	if err != nil {
 		return err
 	}
-	history, err := b.history(ctx, p, conv, batch[len(batch)-1].logID)
+	history, err := b.history(ctx, p, conv, batch[len(batch)-1].logID, tm.target)
 	if err != nil {
 		return err
 	}
@@ -239,7 +266,7 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 		Model: p.Model, System: system, History: history, Tools: p.Tools, Env: env, MaxSteps: p.MaxSteps,
 	})
 	if _, err := b.Store.RecordAgentRun(context.WithoutCancel(ctx), store.AgentRun{
-		Kind: "chat", Profile: p.Name, ConversationID: conv.ID, Trigger: fmt.Sprintf("%s@%d", tm.msg.Ref.AuthorID, tm.msg.Ref.Timestamp),
+		Kind: "chat", Profile: p.Name, ConversationID: conv.ID, Trigger: triggerRef(tm.msg.Ref),
 		Model: p.Model, InputSummary: truncate(firstNonEmpty(tm.msg.Text, attachmentSummary(tm.msg.Attachments)), 200), Transcript: res.Transcript,
 		TokensIn: res.Usage.TokensIn, TokensOut: res.Usage.TokensOut, Duration: time.Since(start), Err: runErr,
 	}); err != nil {
@@ -412,6 +439,53 @@ func (b *Bot) routeRead(ctx context.Context, m chat.Message, person domain.Perso
 		}
 	}
 }
+
+// resolveReaction turns a trigger reaction into the message it asks the
+// bot to handle, answered as if it had @-mentioned the bot on behalf of its
+// author (or of the person reacting, when the author isn't a household
+// member). It reports false when there's nothing to answer: a message that
+// isn't logged, one of the bot's own, or one a run has already answered.
+func (b *Bot) resolveReaction(ctx context.Context, p *profile.Profile, it *item) bool {
+	conv, target := it.msg.Conversation, it.msg.Reaction.Target
+	t, ok, err := b.Store.MessageByRef(ctx, b.Transport.Name(), conv.ID, target.AuthorID, target.Timestamp)
+	if err != nil {
+		b.log().Error("look up reaction target", "conversation", conv.ID, "err", err)
+		return false
+	}
+	if !ok || t.Outgoing || t.Kind == "reaction" {
+		return false
+	}
+	ref := chat.MessageRef{AuthorID: t.AuthorID, Timestamp: t.SentTS}
+	answered, err := b.Store.ChatRunAnswered(ctx, conv.ID, triggerRef(ref))
+	if err != nil {
+		b.log().Error("check whether a message was answered", "conversation", conv.ID, "err", err)
+		return false
+	}
+	if answered {
+		return false
+	}
+	reactor, author := it.person, it.person
+	if t.PersonID != 0 && t.PersonID != reactor.ID {
+		pp, ok, err := b.Store.PersonByID(ctx, t.PersonID)
+		if err != nil {
+			b.log().Error("look up message author", "conversation", conv.ID, "err", err)
+			return false
+		}
+		if ok {
+			author = pp
+		}
+	}
+	b.transcribeAll(ctx, p, conv, &t) // so the prompt can quote what it said
+	it.reactor, it.target, it.person = &reactor, &t, author
+	it.msg = chat.Message{
+		Conversation: conv, Sender: chat.Sender{ID: t.AuthorID, Name: t.AuthorName}, Ref: ref,
+		Text: t.Body, Attachments: t.Attachments, Addressed: true,
+	}
+	return true
+}
+
+// triggerRef is how agent runs record the message they answer.
+func triggerRef(r chat.MessageRef) string { return fmt.Sprintf("%s@%d", r.AuthorID, r.Timestamp) }
 
 // parseConversation turns a conversation id back into a conversation.
 func parseConversation(id string) (chat.Conversation, bool) {

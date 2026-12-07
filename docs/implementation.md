@@ -73,11 +73,26 @@ core packages, never each other.
    - strangers get one refusal in a DM and are never triggers;
    - `Store.RecordMessage` (with `context.WithoutCancel`) dedups on
      `(transport, conversation, author, timestamp)` and returns the log id;
-   - reactions and empty messages stop here;
+   - a household member's reaction with the profile's `trigger_reaction`
+     emoji (compared without skin tones or U+FE0F) is enqueued; other
+     reactions and empty messages stop here;
    - everything else is enqueued on the conversation's worker (64 slots;
      overflow drops the trigger, but the message is already logged).
+     A stranger's message is enqueued only when it has a voice message to
+     transcribe; it never triggers a run.
 3. **Worker** (one goroutine per conversation, created on first use):
    - drains everything queued into a batch;
+   - transcribes each new voice message (see below), so every voice
+     message is in the log as text whether or not a run sees it. In a
+     group, a transcript whose first three words include `bot_name` or one
+     of `bot_aliases` (case and accents folded: `Bóði` reads `bodi`) marks
+     the message addressed;
+   - resolves trigger reactions: the message reacted to is looked up in
+     the log and becomes the item, addressed, on behalf of its author (or
+     of the person reacting, if the author isn't a household member).
+     Reactions to the bot's own messages, to unlogged messages, or to
+     messages a `chat` run has already answered (an `ok` run whose
+     `trigger` is that message) are dropped;
    - picks the trigger: the last item that is addressed (or any item,
      under `always`/`auto`);
    - answers `ping` directly;
@@ -90,8 +105,8 @@ core packages, never each other.
      read `[sent a photo]` or `[sent a file: menu.pdf]`; the newest
      `images` photos are fetched with `Transport.GetAttachment` and sent
      as image parts, older ones read `[sent a photo (not shown)]`. Voice
-     messages (audio attachments) are transcribed the first time they are
-     in a history, by `llm.transcribe.model` (`POST /audio/transcriptions`
+     messages (audio attachments) are transcribed when they arrive, or the
+     first time they are in a history if that failed, by `llm.transcribe.model` (`POST /audio/transcriptions`
      with base64 JSON; a `transcribe` agent run) on `llm.transcribe.base_url`
      with the key in `llm.transcribe.api_key_env` when set, else the chat
      API and key. The transcript is kept on the attachment in
@@ -99,8 +114,11 @@ core packages, never each other.
      without a transcribe model or on failure (retried next run) it reads
      `[sent a voice message (…)]`;
    - runs the agent and records the run;
-   - sends the reply (quoting the trigger if the group moved on) unless it
-     is empty or `NO_REPLY`, and logs it.
+     For a trigger reaction, the message reacted to is put first in the
+     history when it's older than the window, and the system prompt says
+     who reacted to which message;
+   - sends the reply (quoting the trigger if the group moved on, or always
+     for a trigger reaction) unless it is empty or `NO_REPLY`, and logs it.
 
    Panics are recovered per batch. `Serve` closes every queue when the
    transport stops and waits for the workers to drain.
@@ -145,14 +163,14 @@ model it (FTS5 in `mealstore/mirror.go`).
 See [`../bodi.example.yaml`](../bodi.example.yaml).
 
 - **Core sections:** `data_dir`, `listen_addr`, `timezone`, `bot_name`,
-  `household`, `llm` (`base_url`, `model`, `transcribe`), `chat`,
+  `bot_aliases`, `household`, `llm` (`base_url`, `model`, `transcribe`), `chat`,
   `signal`, `profiles`.
 - **Module sections:** `modules.<name>`, decoded by the module with unknown
   keys rejected.
 - **Profile fields:** `name`, `conversations`, `prompt` | `prompt_file`
   (relative to the config file), `model` (default `llm.model`), `tools`,
   `reply`, `history` (40), `max_steps` (8), `images` (4; 0 for models
-  without image input), `allow_strangers`.
+  without image input), `allow_strangers`, `trigger_reaction`.
 - **Secrets come from the environment:** `BODI_LLM_API_KEY` (and the
   variable `llm.transcribe.api_key_env` names, if set), and per
   module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;

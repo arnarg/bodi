@@ -9,6 +9,26 @@ import (
 	"context"
 )
 
+const chatRunAnswered = `-- name: ChatRunAnswered :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_runs
+  WHERE kind = 'chat' AND conversation_id = ? AND trigger = ? AND outcome = 'ok'
+) AS answered
+`
+
+type ChatRunAnsweredParams struct {
+	ConversationID string
+	Trigger        string
+}
+
+// Whether a chat run has answered a message (trigger is "<author>@<ts>").
+func (q *Queries) ChatRunAnswered(ctx context.Context, arg ChatRunAnsweredParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, chatRunAnswered, arg.ConversationID, arg.Trigger)
+	var answered bool
+	err := row.Scan(&answered)
+	return answered, err
+}
+
 const getMessageByRef = `-- name: GetMessageByRef :one
 SELECT id, transport, conversation_id, author_id, sent_ts, direction, person_id, author_name, kind, body, reply_to_author, reply_to_ts, reaction_emoji, reaction_target_author, reaction_target_ts, reaction_removed, attachments_json, mentions_bot, profile, created_at FROM messages
 WHERE transport = ? AND conversation_id = ? AND author_id = ? AND sent_ts = ?
