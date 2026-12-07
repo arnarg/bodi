@@ -54,10 +54,17 @@ profiles:
   - name: meals
     conversations: ["group:matur"] # console: /group matur; signal: the base64 id
     prompt_file: prompts/meals.md
-    tools: ["meals.*", "people.list"]
+    tools: ["meals.*", "people.list", "rules.*"]
     reply: addressed # addressed | always | auto
     trigger_reaction: 🤖 # reacting with it to a message asks the bot to handle that message; unset = off
     # images: 4 # newest photos the model sees per run; 0 if the model has no image input
+    # House rules: shown in the prompt above rules added in chat (rules.*), and win over them.
+    # One with a match also wakes the bot for matching messages nobody addressed to it.
+    rules:
+      - Keep suggestions to recipes in our norish collection.
+      # - text: When someone posts a recipe link, offer to import it into norish.
+      #   match: {from: anyone, link_hosts: [allrecipes.com]} # also: attachment (image|voice|file|any), keywords, regex
+      #   per_hour: 10 # default 20
 
   - name: assistant
     conversations: ["dm:*"]
@@ -71,6 +78,12 @@ modules:
     max_household: 200 # default
     consolidate_model: "" # e.g. a cheap model id; nightly learning from chats, empty = off
     consolidate_at: "03:30" # default; household time
+  rules: # standing instructions people add in chat ("when I send an Instagram link, import it")
+    max_per_conversation: 20 # default
+    who_can_add: adult # default; adult | anyone
+    confirm: true # default; a new rule waits for its author's 👍 on the confirmation
+    per_hour: 20 # default; how often a rule with a match may wake the bot
+    max_per_hour: 60 # default; the most a rule may be given from chat
   reminders:
     max_per_person: 100 # default
     follow_up_after: 1h # default; for reminders set with follow_up (and the default gap between follow-ups)

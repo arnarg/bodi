@@ -24,6 +24,16 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 		sb.WriteString("\n\n")
 	}
 	sb.WriteString("## Context\n")
+	if len(p.Rules) > 0 {
+		sb.WriteString("- House rules for this chat (set by the admin; they win over rules added in chat):\n")
+		for i, r := range p.Rules {
+			fmt.Fprintf(&sb, "  - %s: %s", profile.RuleRef(i), r.Text)
+			if r.Match != nil {
+				fmt.Fprintf(&sb, " (wakes you for %s)", r.Match.Describe(r.From))
+			}
+			sb.WriteString("\n")
+		}
+	}
 	fmt.Fprintf(&sb, "- You are %s, a chat bot for one household, talking over %s.\n", b.botName(), b.Transport.Name())
 	fmt.Fprintf(&sb, "- Now: %s (%s).\n", env.Now.In(b.loc()).Format("Monday 2 January 2006, 15:04"), b.loc())
 	if env.Conversation.Direct {
@@ -42,6 +52,10 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 		}
 		fmt.Fprintf(&sb, "- %s reacted %s to %s message %q: handle that message as if it had mentioned you. Your reply quotes it.\n",
 			r.Name, p.TriggerReaction, whose, truncate(describeBody(*t), 200))
+	}
+	if r := trigger.rule; r != nil {
+		fmt.Fprintf(&sb, "- You weren't addressed, but %s's message %q matched %s (%q). Do what that rule says and nothing more. If it doesn't apply after all, answer exactly %s.\n",
+			env.Person.Name, truncate(describeBody(store.LoggedMessage{Body: trigger.msg.Text, Attachments: trigger.msg.Attachments}), 200), r.Ref, r.Text, NoReply)
 	}
 	persons, err := b.Store.Persons(ctx)
 	if err != nil {
@@ -70,18 +84,25 @@ func (b *Bot) systemPrompt(ctx context.Context, p *profile.Profile, env agent.En
 	if p.Reply == config.ReplyAuto && !env.Conversation.Direct {
 		fmt.Fprintf(&sb, "- You see every message in this group. If the latest messages don't need anything from you, answer exactly %s.\n", NoReply)
 	}
+	tools := p.Tools.Tools()
 	for _, name := range p.Tools.Modules() {
-		pr, ok := b.Prompters[name]
-		if !ok {
-			continue
+		var parts []string
+		if pr, ok := b.Prompters[name]; ok {
+			text, err := pr.Prompt(ctx, env)
+			if err != nil {
+				b.log().Warn("module prompt failed", "module", name, "err", err)
+			} else if text = strings.TrimSpace(text); text != "" {
+				parts = append(parts, text)
+			}
 		}
-		text, err := pr.Prompt(ctx, env)
-		if err != nil {
-			b.log().Warn("module prompt failed", "module", name, "err", err)
-			continue
+		// Guidance only for the tools this profile allows.
+		for _, t := range tools {
+			if g := strings.TrimSpace(t.Guidance); g != "" && t.Module() == name {
+				parts = append(parts, g)
+			}
 		}
-		if text = strings.TrimSpace(text); text != "" {
-			fmt.Fprintf(&sb, "\n## %s\n%s\n", name, text)
+		if len(parts) > 0 {
+			fmt.Fprintf(&sb, "\n## %s\n%s\n", name, strings.Join(parts, "\n"))
 		}
 	}
 	return sb.String(), nil

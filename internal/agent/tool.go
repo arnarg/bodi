@@ -41,7 +41,10 @@ type Tool struct {
 	// Mutates marks tools that change state (documentation and logs; the
 	// allowlist is how a profile is kept read-only).
 	Mutates bool
-	Run     func(ctx context.Context, env Env, args json.RawMessage) (string, error)
+	// Guidance is how to use the tool, as "- " lines added to the
+	// module's section of the system prompt of profiles that allow it.
+	Guidance string
+	Run      func(ctx context.Context, env Env, args json.RawMessage) (string, error)
 }
 
 // Module is the part of a tool name before the dot.

@@ -32,3 +32,11 @@ sql:
         package: "remindersdb"
         out: "internal/modules/reminders/remindersdb"
         emit_pointers_for_null_types: true
+  - engine: "sqlite"
+    schema: ["internal/database/migrations", "internal/modules/rules/migrations"]
+    queries: "internal/modules/rules/query.sql"
+    gen:
+      go:
+        package: "rulesdb"
+        out: "internal/modules/rules/rulesdb"
+        emit_pointers_for_null_types: true

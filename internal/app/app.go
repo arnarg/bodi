@@ -29,6 +29,7 @@ import (
 	"github.com/arnarg/bodi/internal/modules/memory"
 	"github.com/arnarg/bodi/internal/modules/people"
 	"github.com/arnarg/bodi/internal/modules/reminders"
+	"github.com/arnarg/bodi/internal/modules/rules"
 	"github.com/arnarg/bodi/internal/profile"
 	"github.com/arnarg/bodi/internal/sched"
 	"github.com/arnarg/bodi/internal/store"
@@ -41,6 +42,7 @@ var Factories = map[string]module.Factory{
 	"memory":    memory.New,
 	"meals":     meals.New,
 	"reminders": reminders.New,
+	"rules":     rules.New,
 }
 
 // alwaysOn modules need no config section.
@@ -126,7 +128,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	a.Bot = &bot.Bot{Transport: a.Transport, Store: a.Store, BotName: cfg.BotName, Aliases: cfg.BotAliases, Location: cfg.Location(), Log: a.Log,
 		Transcriber: transcriber, TranscribeModel: cfg.LLM.Transcribe.Model,
 		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
-		Readers: map[string]module.ReadHandler{}}
+		Readers: map[string]module.ReadHandler{}, Triggerers: map[string]module.Triggerer{}}
 
 	names := slices.Clone(alwaysOn)
 	for name := range cfg.Modules {
@@ -179,6 +181,9 @@ func (a *App) init(ctx context.Context, opts Options) error {
 		}
 		if r, ok := m.(module.ReadHandler); ok {
 			a.Bot.Readers[name] = r
+		}
+		if t, ok := m.(module.Triggerer); ok {
+			a.Bot.Triggerers[name] = t
 		}
 		a.Modules = append(a.Modules, m)
 	}

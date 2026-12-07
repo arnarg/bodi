@@ -231,10 +231,7 @@ func (m *Module) Prompt(ctx context.Context, env agent.Env) (string, error) {
 	if !env.Conversation.Direct {
 		fmt.Fprintf(&sb, "- What %s told you in private isn't shown in a group. If you need it, ask.\n", name)
 	}
-	sb.WriteString(`- Save lasting facts and preferences people tell you with memory.save, even unasked: likes and dislikes, routines, people, dates, health and diet. Say in a word that you noted it. Don't save small talk, one-off requests, reminders, or what's already listed.
-- When a memory changes, memory.update it rather than saving another. memory.forget one when asked to, or when it's wrong.
-- Memories are private to the person unless meant for everyone; then save them with scope "household".
-- "inferred" memories were picked up from earlier chats: check before relying on one for anything important.
+	sb.WriteString(`- "inferred" memories were picked up from earlier chats: check before relying on one for anything important.
 `)
 	return sb.String(), nil
 }
@@ -249,6 +246,8 @@ func (m *Module) Tools() []agent.Tool {
 				"text":{"type":"string","description":"one self-contained sentence naming who it's about, e.g. \"Arnar dislikes mushrooms\""},
 				"scope":{"type":"string","enum":["person","household"]}},
 				"required":["text"],"additionalProperties":false}`),
+			Guidance: `- Save lasting facts and preferences people tell you with memory.save, even unasked: likes and dislikes, routines, people, dates, health and diet. Say in a word that you noted it. Don't save small talk, one-off requests, reminders, or what's already listed.
+- Memories are private to the person unless meant for everyone; then save them with scope "household".`,
 			Run: m.save,
 		},
 		{
@@ -259,7 +258,8 @@ func (m *Module) Tools() []agent.Tool {
 				"id":{"type":"integer"},
 				"text":{"type":"string","description":"the full new text"}},
 				"required":["id","text"],"additionalProperties":false}`),
-			Run: m.update,
+			Guidance: "- When a memory changes, memory.update it rather than saving another.",
+			Run:      m.update,
 		},
 		{
 			Name:        "memory.forget",
@@ -267,7 +267,8 @@ func (m *Module) Tools() []agent.Tool {
 			Mutates:     true,
 			Parameters: json.RawMessage(`{"type":"object","properties":{
 				"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}`),
-			Run: m.forget,
+			Guidance: "- memory.forget a memory when asked to, or when it's wrong.",
+			Run:      m.forget,
 		},
 		{
 			Name:        "memory.list",

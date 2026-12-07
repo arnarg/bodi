@@ -259,6 +259,7 @@ type Prompter        interface { Prompt(ctx, agent.Env) (string, error) }
 type Checker         interface { Check(ctx) []module.Check }
 type ReactionHandler interface { OnReaction(ctx, module.Reaction) error } // §6.3
 type ReadHandler     interface { OnRead(ctx, module.Read) error }         // §6.3
+type Triggerer       interface { Trigger(ctx, domain.Person, chat.Message) (module.Trigger, bool) } // rules
 ```
 
 A module is built by a `module.Factory` from its config section under
@@ -276,7 +277,12 @@ can be added or removed without renumbering anything.
 - Modules keep their own tables and store, and use core's store only for
   shared parts.
 - A module's prompt context is added only for profiles that allow at least
-  one of its tools.
+  one of its tools. A tool's `Guidance` (how to use it) is added only for
+  profiles that allow that tool.
+- A `Triggerer` can wake the bot for a message nobody addressed to it
+  (a rule with a match, [rules](modules/rules.md)). Core asks it only in
+  `addressed` profiles that use the module, only about household members'
+  messages, and only when nothing in the batch was addressed.
 
 ### 6.3 Posting
 
@@ -360,11 +366,14 @@ tool calls → results → … → answer.
 The system prompt has three parts:
 
 1. The profile's own prompt: personality and job.
-2. Core context: bot name, current time in the household timezone, which
-   conversation this is and who is speaking, the household members (role,
-   age, allergies, personal diet, notes), the transcript format, and phone
-   chat style. For `auto` profiles it adds the `NO_REPLY` rule.
-3. A `## <module>` section from each module the profile has tools from.
+2. Core context: the profile's house rules (`profiles[].rules`), bot name,
+   current time in the household timezone, which conversation this is and
+   who is speaking, the household members (role, age, allergies, personal
+   diet, notes), the transcript format, and phone chat style. For `auto`
+   profiles it adds the `NO_REPLY` rule. When a rule's match woke the bot,
+   it says which rule and that `NO_REPLY` is fine if it doesn't apply.
+3. A `## <module>` section from each module the profile has tools from:
+   the module's `Prompt`, then the `Guidance` of each allowed tool.
 
 The model API is OpenAI-compatible Chat Completions (OpenRouter by
 default). Tool names go on the wire as `module__tool`, because function

@@ -84,6 +84,17 @@
 | `trigger_reaction` per profile: reacting with it (e.g. 🤖) to a message has the bot answer that message | ✅ | On behalf of its author; quoted in the reply; pinned into the history when older than the window; not answered twice (checked against `agent_runs.trigger`) |
 | How Voxtral spells "Boði" in Icelandic and English voice notes | ⏳ | Check `transcribe` runs in `agent_runs` and add what it writes to `bot_aliases` |
 
+## 2026-12-07: rules ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `rules` module: `add`, `list`, `set_limit`, `remove`; per conversation; `rules.expire` hourly | ✅ | A new rule waits for its author's 👍 on a confirmation notice (👎 drops it, 24 h to answer); `confirm: false` skips that. Adults only by default; only adults can match everyone's messages |
+| Matchers (`from`, `link_hosts`, `attachment`, `keywords`, `regex`) wake the bot in `addressed` groups through `module.Triggerer` | ✅ | `internal/rulematch`; a new matcher is tried on the last 30 days and refused when too broad; refused in direct chats |
+| Per-rule limit: `per_hour` from config or chat, capped by `max_per_hour` | ✅ | Sliding hour, in memory |
+| `profiles[].rules`: house rules from config, with optional matchers, rendered at the top of Context | ✅ | Unknown keys in a rule fail startup |
+| `agent.Tool.Guidance`: how-to lines shown only to profiles that allow the tool; memory's moved there | ✅ | |
+| `/react` on the console confirming a rule; a real model using `rules.add` only when asked and staying quiet on false matches | ⏳ | |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

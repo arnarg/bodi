@@ -125,3 +125,49 @@ llm:
 		t.Errorf("transcribe = %s, %s", cfg.LLM.TranscribeURL(), cfg.LLM.TranscribeAPIKeyEnv())
 	}
 }
+
+func TestProfileRules(t *testing.T) {
+	cfg, err := load(t, `
+household:
+  members: [{name: Arnar}]
+profiles:
+  - name: meals
+    conversations: ["group:g"]
+    rules:
+      - Keep suggestions to our norish collection.
+      - text: When someone posts a recipe link, offer to import it.
+        match: {link_hosts: [allrecipes.com], keywords: [recipe]}
+        per_hour: 5
+      - text: When Arnar sends a photo, describe it.
+        match: {from: arnar, attachment: image}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := cfg.Profiles[0].Rules
+	if len(rs) != 3 || rs[0].Text != "Keep suggestions to our norish collection." || rs[0].Match != nil {
+		t.Fatalf("rules = %+v", rs)
+	}
+	if m := rs[1].Match; m == nil || !m.FromAnyone() || m.LinkHosts[0] != "allrecipes.com" || m.Keywords[0] != "recipe" || rs[1].PerHour != 5 {
+		t.Errorf("rule 1 = %+v", rs[1])
+	}
+	if m := rs[2].Match; m == nil || m.FromAnyone() || m.Attachment != "image" {
+		t.Errorf("rule 2 = %+v", rs[2])
+	}
+
+	for body, want := range map[string]string{
+		`rules: [""]`:                                                  "text must be",
+		`rules: [{text: x, per_hour: 3}]`:                              "per_hour needs a match",
+		`rules: [{text: x, match: {from: Leo, regex: a}}]`:             "household member",
+		`rules: [{text: x, match: {}}]`:                                "at least one of",
+		`rules: [{text: x, match: {link_host: [a.com]}}]`:              `unknown key "link_host"`,
+		`rules: [{txt: x}]`:                                            `unknown key "txt"`,
+		`rules: [{text: x, match: {regex: "("}}]`:                      "regex",
+		`rules: [{text: x, match: {attachment: image}, per_hour: -1}]`: "per_hour",
+	} {
+		_, err := load(t, "household: {members: [{name: Arnar}]}\nprofiles:\n  - name: p\n    conversations: [\"group:g\"]\n    "+body+"\n")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
+	}
+}

@@ -14,10 +14,12 @@ import (
 	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/database"
+	"github.com/arnarg/bodi/internal/domain"
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/llm/fake"
 	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/profile"
+	"github.com/arnarg/bodi/internal/rulematch"
 	"github.com/arnarg/bodi/internal/store"
 )
 
@@ -82,13 +84,15 @@ func newBot(t *testing.T, tr chat.Transport, model llm.Model, profiles ...config
 		t.Fatal(err)
 	}
 	reg := agent.NewRegistry()
-	_ = reg.Add(agent.Tool{Name: "x.y", Run: func(context.Context, agent.Env, json.RawMessage) (string, error) { return "", nil }})
+	noop := func(context.Context, agent.Env, json.RawMessage) (string, error) { return "", nil }
+	_ = reg.Add(agent.Tool{Name: "x.y", Guidance: "- Use x.y wisely.", Run: noop})
+	_ = reg.Add(agent.Tool{Name: "z.w", Guidance: "- z guidance.", Run: noop})
 	for i := range profiles {
 		if profiles[i].MaxSteps == 0 {
 			profiles[i].MaxSteps, profiles[i].History = 4, 40
 		}
 	}
-	r, err := profile.Build(&config.Config{Profiles: profiles}, reg)
+	r, err := profile.Build(&config.Config{Profiles: profiles, Household: config.Household{Members: []config.Member{{Name: "Arnar"}, {Name: "Ally"}}}}, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,5 +652,96 @@ func TestTriggerReactionAddressesTheBot(t *testing.T) {
 	}
 	if len(tr.sent) != 2 || !strings.Contains(model.LastCall().Messages[0].Content, `Arnar reacted 🤖 to their own message "and bread"`) {
 		t.Fatalf("sent = %+v", tr.sent)
+	}
+}
+
+type magic struct{ asked int }
+
+func (m *magic) Trigger(_ context.Context, author domain.Person, msg chat.Message) (module.Trigger, bool) {
+	m.asked++
+	if strings.Contains(msg.Text, "magic") {
+		return module.Trigger{Ref: "rule 7", Text: "Sparkle at magic."}, true
+	}
+	return module.Trigger{}, false
+}
+
+func TestRulesWakeTheBot(t *testing.T) {
+	ctx := context.Background()
+	g := chat.GroupConversation("g1")
+	tr := &scripted{}
+	var systems []string
+	model := &fake.Model{Func: func(_ string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
+		systems = append(systems, msgs[0].Content)
+		if strings.Contains(msgs[0].Content, "matched rule 7") {
+			return &llm.Response{Content: "✨"}, nil
+		}
+		return &llm.Response{Content: NoReply}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, Tools: []string{"x.*"}, Rules: []config.Rule{
+		{Text: "Keep it short."},
+		{Text: "Import Instagram links.", PerHour: 1, Match: &config.RuleMatch{From: "arnar", Spec: rulematch.Spec{LinkHosts: []string{"instagram.com"}}}},
+	}})
+	mg := &magic{}
+	b.Triggerers = map[string]module.Triggerer{"x": mg, "z": &magic{}}
+	send := func(from string, ts int64, text string) {
+		t.Helper()
+		tr.msgs = []chat.Message{msg(g, from, ts, text, strings.HasPrefix(text, "@bodi"))}
+		if err := b.Serve(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	send("u-ally", 1, "https://instagram.com/p/1") // from someone else
+	if len(systems) != 0 {
+		t.Fatalf("woke for Ally's link:\n%s", systems[0])
+	}
+	send("u-arnar", 2, "https://www.instagram.com/p/2")
+	if len(systems) != 1 {
+		t.Fatalf("runs = %d, want 1", len(systems))
+	}
+	for _, want := range []string{
+		"## Context\n- House rules for this chat (set by the admin; they win over rules added in chat):\n  - house rule 1: Keep it short.\n  - house rule 2: Import Instagram links. (wakes you for links to instagram.com from Arnar)\n",
+		`- You weren't addressed, but Arnar's message "https://www.instagram.com/p/2" matched house rule 2 ("Import Instagram links."). Do what that rule says and nothing more. If it doesn't apply after all, answer exactly NO_REPLY.`,
+		"## x\n- Use x.y wisely.\n",
+	} {
+		if !strings.Contains(systems[0], want) {
+			t.Errorf("system prompt lacks %q:\n%s", want, systems[0])
+		}
+	}
+	if strings.Contains(systems[0], "z guidance") {
+		t.Error("guidance of a tool the profile doesn't allow")
+	}
+	if len(tr.sent) != 0 {
+		t.Fatalf("NO_REPLY was sent: %+v", tr.sent)
+	}
+	var summary string
+	_ = b.Store.DB().QueryRow(`SELECT input_summary FROM agent_runs`).Scan(&summary)
+	if summary != "[house rule 2] https://www.instagram.com/p/2" {
+		t.Errorf("run summary = %q", summary)
+	}
+
+	send("u-arnar", 3, "https://instagram.com/p/3") // per_hour: 1
+	if len(systems) != 1 {
+		t.Fatal("house rule 2 woke the bot twice in an hour")
+	}
+	send("u-ally", 4, "some magic please")
+	if len(systems) != 2 || !strings.Contains(systems[1], `matched rule 7 ("Sparkle at magic.")`) {
+		t.Fatalf("module rule: runs = %d", len(systems))
+	}
+	if len(tr.sent) != 1 || tr.sent[0].Text != "✨" {
+		t.Fatalf("sent = %+v", tr.sent)
+	}
+	send("u-ally", 5, "nothing to see")
+	if len(systems) != 2 {
+		t.Fatal("woke for a message no rule matches")
+	}
+	send("u-guest", 6, "magic from a stranger")
+	if len(systems) != 2 {
+		t.Fatal("a stranger's message triggered a rule")
+	}
+	asked := mg.asked
+	send("u-ally", 7, "@bodi magic, addressed")
+	if mg.asked != asked {
+		t.Error("rules were checked for an addressed message")
 	}
 }

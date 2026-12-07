@@ -12,6 +12,7 @@ import (
 	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/domain"
+	"github.com/arnarg/bodi/internal/rulematch"
 )
 
 // Profile is a resolved config.Profile.
@@ -29,7 +30,23 @@ type Profile struct {
 	// when reacted to a message; "" when off.
 	TriggerReaction string
 	Groups          []string // group ids bound to this profile
+	// Rules are the profile's own rules (config), in config order.
+	Rules []Rule
 }
+
+// Rule is a resolved profile rule.
+type Rule struct {
+	Text string
+	// Match is nil for a rule that only goes in the prompt.
+	Match *rulematch.Matcher
+	// From is the member whose messages it matches; "" for anyone.
+	From    string
+	PerHour int
+}
+
+// RuleRef names the profile rule at index i in prompts and logs:
+// "house rule 2".
+func RuleRef(i int) string { return fmt.Sprintf("house rule %d", i+1) }
 
 // Router maps conversations to profiles.
 type Router struct {
@@ -51,6 +68,23 @@ func Build(cfg *config.Config, reg *agent.Registry) (*Router, error) {
 			Name: pc.Name, System: strings.TrimSpace(pc.Prompt), Model: pc.Model, Tools: ts, Reply: pc.Reply,
 			History: pc.History, MaxSteps: pc.MaxSteps, Images: deref(pc.Images), Strangers: pc.Strangers,
 			TriggerReaction: chat.BaseEmoji(pc.TriggerReaction),
+		}
+		for j, rc := range pc.Rules {
+			r := Rule{Text: strings.TrimSpace(rc.Text), PerHour: rc.PerHour}
+			if rc.Match != nil {
+				m, err := rulematch.Compile(rc.Match.Spec)
+				if err != nil {
+					return nil, fmt.Errorf("profile %s: rules[%d]: %w", pc.Name, j, err)
+				}
+				r.Match = m
+				if !rc.Match.FromAnyone() {
+					r.From = memberName(cfg, rc.Match.From)
+				}
+				if r.PerHour == 0 {
+					r.PerHour = rulematch.DefaultPerHour
+				}
+			}
+			p.Rules = append(p.Rules, r)
 		}
 		if p.Model == "" {
 			p.Model = cfg.LLM.Model
@@ -108,6 +142,16 @@ func (r *Router) UsingModule(name string) []*Profile {
 		}
 	}
 	return out
+}
+
+// memberName is the configured spelling of a member's name.
+func memberName(cfg *config.Config, name string) string {
+	for _, m := range cfg.Household.Members {
+		if strings.EqualFold(m.Name, name) {
+			return m.Name
+		}
+	}
+	return name
 }
 
 func deref(p *int) int {

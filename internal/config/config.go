@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -20,6 +21,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/arnarg/bodi/internal/domain"
+	"github.com/arnarg/bodi/internal/rulematch"
 )
 
 // LLMAPIKeyEnv holds the LLM API key.
@@ -158,6 +160,73 @@ type Profile struct {
 	// that message as if it had @-mentioned it. Empty: reactions never
 	// trigger a run.
 	TriggerReaction string `yaml:"trigger_reaction"`
+	// Rules are standing instructions for the profile's conversations,
+	// shown in its system prompt above any rules added in chat
+	// (docs/modules/rules.md). One with a match also wakes the bot for
+	// matching messages nobody addressed to it.
+	Rules []Rule `yaml:"rules"`
+}
+
+// MaxRuleText is the longest a rule's text may be.
+const MaxRuleText = 500
+
+// Rule is a profile rule: a string, or {text, match, per_hour}.
+type Rule struct {
+	Text  string     `yaml:"text"`
+	Match *RuleMatch `yaml:"match"`
+	// PerHour caps how often the rule may wake the bot in an hour;
+	// 0 means rulematch.DefaultPerHour. Only with a match.
+	PerHour int `yaml:"per_hour"`
+}
+
+// RuleMatch is a rule's matcher: which messages it wakes the bot for.
+type RuleMatch struct {
+	// From is "anyone" (the default) or a household member's name.
+	From           string `yaml:"from"`
+	rulematch.Spec `yaml:",inline"`
+}
+
+// FromAnyone reports whether the rule matches every member's messages.
+func (m RuleMatch) FromAnyone() bool {
+	return m.From == "" || strings.EqualFold(m.From, "anyone")
+}
+
+// UnmarshalYAML takes a plain string as a rule with only text.
+func (r *Rule) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return n.Decode(&r.Text)
+	}
+	// Typos in a rule would silently widen or disable it, so unknown keys
+	// are errors here.
+	if err := knownKeys(n, "text", "match", "per_hour"); err != nil {
+		return err
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "match" {
+			if err := knownKeys(n.Content[i+1], "from", "link_hosts", "attachment", "keywords", "regex"); err != nil {
+				return fmt.Errorf("match: %w", err)
+			}
+		}
+	}
+	type plain Rule
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*r = Rule(p)
+	return nil
+}
+
+func knownKeys(n *yaml.Node, keys ...string) error {
+	if n.Kind != yaml.MappingNode {
+		return nil // Decode reports the type error
+	}
+	for i := 0; i < len(n.Content); i += 2 {
+		if k := n.Content[i]; !slices.Contains(keys, k.Value) {
+			return fmt.Errorf("line %d: unknown key %q (want %s)", k.Line, k.Value, strings.Join(keys, ", "))
+		}
+	}
+	return nil
 }
 
 // Load reads path (a missing file means all defaults) and validates.
@@ -307,6 +376,11 @@ func (c *Config) validate() error {
 		if p.Images != nil && (*p.Images < 0 || *p.Images > 16) {
 			errs = append(errs, fmt.Errorf("profile %s: images must be 0..16", p.Name))
 		}
+		for j, r := range p.Rules {
+			if err := r.validate(seen); err != nil {
+				errs = append(errs, fmt.Errorf("profile %s: rules[%d]: %w", p.Name, j, err))
+			}
+		}
 	}
 
 	switch c.Chat.Transport {
@@ -322,6 +396,28 @@ func (c *Config) validate() error {
 		errs = append(errs, fmt.Errorf("timezone: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+func (r Rule) validate(members map[string]bool) error {
+	if t := strings.TrimSpace(r.Text); t == "" || len([]rune(t)) > MaxRuleText {
+		return fmt.Errorf("text must be 1..%d characters", MaxRuleText)
+	}
+	if r.PerHour < 0 {
+		return errors.New("per_hour must be at least 1")
+	}
+	if r.Match == nil {
+		if r.PerHour != 0 {
+			return errors.New("per_hour needs a match")
+		}
+		return nil
+	}
+	if !r.Match.FromAnyone() && !members[strings.ToLower(r.Match.From)] {
+		return fmt.Errorf("match.from %q: want anyone or a household member's name", r.Match.From)
+	}
+	if _, err := r.Match.Spec.Normalize(); err != nil {
+		return fmt.Errorf("match: %w", err)
+	}
+	return nil
 }
 
 // Selector kinds.

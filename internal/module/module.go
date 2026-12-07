@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/arnarg/bodi/internal/agent"
+	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/domain"
 	"github.com/arnarg/bodi/internal/llm"
@@ -37,6 +38,23 @@ type Module interface {
 // use at least one of the module's tools.
 type Prompter interface {
 	Prompt(ctx context.Context, env agent.Env) (string, error)
+}
+
+// Triggerer decides whether a message nobody addressed to the bot should
+// still start a run: a rule with a match (docs/modules/rules.md). Core
+// asks only about messages from household members in conversations bound
+// to a profile with reply policy "addressed" that allows one of the
+// module's tools, newest message first, and stops at the first match. It
+// runs on the conversation's worker before a run, so it must be quick: no
+// I/O beyond a cache. Reporting a match counts as a firing.
+type Triggerer interface {
+	Trigger(ctx context.Context, author domain.Person, msg chat.Message) (Trigger, bool)
+}
+
+// Trigger says which rule woke the bot.
+type Trigger struct {
+	Ref  string // how the prompt and logs name the rule, e.g. "rule 3"
+	Text string // the rule, shown to the model
 }
 
 // Checker probes the module's external dependencies for `bodi check`.

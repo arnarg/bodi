@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/llm/fake"
 	"github.com/arnarg/bodi/internal/module"
+	"github.com/arnarg/bodi/internal/sched"
 )
 
 const testConfig = `
@@ -275,5 +277,35 @@ func TestTranscriberClient(t *testing.T) {
 	a = newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
 	if c := check(a); a.Bot.Transcriber == nil || !c.OK || c.Info != "stt at https://audio.example/v1" {
 		t.Errorf("own API: transcriber %v, check %+v", a.Bot.Transcriber, c)
+	}
+}
+
+func TestRulesModuleIsWired(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bodi.yaml")
+	body := strings.Replace(fmt.Sprintf(testConfig, dir), `tools: ["meals.*", "people.list"]`, `tools: ["meals.*", "people.list", "rules.*"]`, 1) + "  rules: {per_hour: 5}\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BODI_NORISH_API_KEY", "")
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if a.Bot.Triggerers["rules"] == nil || a.Bot.Reactors["rules"] == nil || a.Bot.Prompters["rules"] == nil {
+		t.Fatalf("rules module not wired: triggerers=%v reactors=%v", a.Bot.Triggerers, a.Bot.Reactors)
+	}
+	for _, want := range []string{"✎ rules.add", "rules.list", "✎ rules.set_limit", "✎ rules.remove"} {
+		if !strings.Contains(a.Tools(), want) {
+			t.Errorf("tools listing lacks %s:\n%s", want, a.Tools())
+		}
+	}
+	if !slices.ContainsFunc(a.Scheduler.Jobs, func(j sched.Job) bool { return j.Name == "rules.expire" }) {
+		t.Error("rules.expire not scheduled")
 	}
 }

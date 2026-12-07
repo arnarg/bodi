@@ -22,6 +22,7 @@ import (
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/profile"
+	"github.com/arnarg/bodi/internal/rulematch"
 	"github.com/arnarg/bodi/internal/store"
 )
 
@@ -40,6 +41,9 @@ type Bot struct {
 	Reactors map[string]module.ReactionHandler
 	// Readers maps module name → handler for read receipts of its notices.
 	Readers map[string]module.ReadHandler
+	// Triggerers maps module name → rules that wake the bot for messages
+	// nobody addressed to it.
+	Triggerers map[string]module.Triggerer
 	// Transcriber and TranscribeModel turn voice messages into text
 	// (llm.transcribe); either unset leaves them described as a voice
 	// message.
@@ -57,8 +61,9 @@ type Bot struct {
 	ctx       context.Context
 	workers   map[string]*worker
 	wg        sync.WaitGroup
-	unrouted  map[string]bool // conversations already logged as unrouted
-	strangers map[string]bool // strangers already told we don't talk to them
+	unrouted  map[string]bool   // conversations already logged as unrouted
+	strangers map[string]bool   // strangers already told we don't talk to them
+	limiter   rulematch.Limiter // firings of profile rules
 }
 
 type item struct {
@@ -71,6 +76,8 @@ type item struct {
 	// bot to handle, and logID stays the reaction's.
 	reactor *domain.Person
 	target  *store.LoggedMessage
+	// rule is set when a rule's match, not the message, woke the bot.
+	rule *module.Trigger
 }
 
 type worker struct {
@@ -235,6 +242,20 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 			trigger = i
 		}
 	}
+	if trigger < 0 && p.Reply == config.ReplyAddressed {
+		// Nobody addressed the bot: a rule's match may still wake it, for
+		// the newest message that matches one.
+		for i := len(batch) - 1; i >= 0; i-- {
+			it := &batch[i]
+			if it.msg.Reaction != nil || !it.known {
+				continue
+			}
+			if t, ok := b.matchRules(ctx, p, it); ok {
+				it.rule, trigger = &t, i
+				break
+			}
+		}
+	}
 	if trigger < 0 {
 		return nil
 	}
@@ -262,12 +283,16 @@ func (b *Bot) process(ctx context.Context, w *worker, batch []item) error {
 		return err
 	}
 	start := time.Now()
+	summary := truncate(firstNonEmpty(tm.msg.Text, attachmentSummary(tm.msg.Attachments)), 200)
+	if tm.rule != nil {
+		summary = "[" + tm.rule.Ref + "] " + summary
+	}
 	res, runErr := b.Runner.Run(ctx, agent.Request{
 		Model: p.Model, System: system, History: history, Tools: p.Tools, Env: env, MaxSteps: p.MaxSteps,
 	})
 	if _, err := b.Store.RecordAgentRun(context.WithoutCancel(ctx), store.AgentRun{
 		Kind: "chat", Profile: p.Name, ConversationID: conv.ID, Trigger: triggerRef(tm.msg.Ref),
-		Model: p.Model, InputSummary: truncate(firstNonEmpty(tm.msg.Text, attachmentSummary(tm.msg.Attachments)), 200), Transcript: res.Transcript,
+		Model: p.Model, InputSummary: summary, Transcript: res.Transcript,
 		TokensIn: res.Usage.TokensIn, TokensOut: res.Usage.TokensOut, Duration: time.Since(start), Err: runErr,
 	}); err != nil {
 		b.log().Error("record agent run", "err", err)
@@ -482,6 +507,36 @@ func (b *Bot) resolveReaction(ctx context.Context, p *profile.Profile, it *item)
 		Text: t.Body, Attachments: t.Attachments, Addressed: true,
 	}
 	return true
+}
+
+// matchRules reports the first rule whose match matches its message: the
+// profile's own rules, then those of modules the profile uses. A rule
+// that has fired its per_hour already this hour is skipped.
+func (b *Bot) matchRules(ctx context.Context, p *profile.Profile, it *item) (module.Trigger, bool) {
+	msg := rulematch.Message{Text: it.msg.Text, Attachments: it.msg.Attachments}
+	for i, r := range p.Rules {
+		if r.Match == nil || r.From != "" && !strings.EqualFold(r.From, it.person.Name) || !r.Match.Match(msg) {
+			continue
+		}
+		ref := profile.RuleRef(i)
+		if ok, report := b.limiter.Allow(p.Name+"/"+ref, r.PerHour, b.now()); !ok {
+			if report {
+				b.log().Warn("rule fired too often; ignoring its matches for now", "profile", p.Name, "rule", ref, "per_hour", r.PerHour)
+			}
+			continue
+		}
+		return module.Trigger{Ref: ref, Text: r.Text}, true
+	}
+	for _, name := range p.Tools.Modules() {
+		t := b.Triggerers[name]
+		if t == nil {
+			continue
+		}
+		if tr, ok := t.Trigger(ctx, it.person, it.msg); ok {
+			return tr, true
+		}
+	}
+	return module.Trigger{}, false
 }
 
 // triggerRef is how agent runs record the message they answer.
