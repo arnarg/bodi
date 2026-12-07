@@ -105,6 +105,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 			a.LLM = llm.NewOpenAI(cfg.LLM.BaseURL, key)
 		}
 	}
+	transcriber := a.transcriber(opts)
 
 	switch cfg.Chat.Transport {
 	case "signal":
@@ -123,8 +124,8 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	// The bot is created before the modules so their Post can refer to it;
 	// it's completed once the router exists.
 	a.Bot = &bot.Bot{Transport: a.Transport, Store: a.Store, BotName: cfg.BotName, Location: cfg.Location(), Log: a.Log,
-		TranscribeModel: cfg.LLM.TranscribeModel,
-		Runner:          &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
+		Transcriber: transcriber, TranscribeModel: cfg.LLM.Transcribe.Model,
+		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
 		Readers: map[string]module.ReadHandler{}}
 
 	names := slices.Clone(alwaysOn)
@@ -259,4 +260,25 @@ func (a *App) serveHealth(ctx context.Context) error {
 	case err := <-errc:
 		return fmt.Errorf("health endpoint %s: %w", a.Cfg.ListenAddr, err)
 	}
+}
+
+// transcriber is the client for llm.transcribe: the chat client when it
+// uses the same API and key, otherwise its own. nil when transcription is
+// off or its key is missing.
+func (a *App) transcriber(opts Options) llm.Model {
+	t := a.Cfg.LLM.Transcribe
+	switch {
+	case t.Model == "":
+		return nil
+	case opts.LLM != nil:
+		return opts.LLM
+	case t.BaseURL == "" && t.APIKeyEnv == "":
+		return a.LLM
+	}
+	key, err := config.Secret(a.Cfg.LLM.TranscribeAPIKeyEnv())
+	if err != nil {
+		a.Log.Warn("voice transcription disabled", "reason", err)
+		return nil
+	}
+	return llm.NewOpenAI(a.Cfg.LLM.TranscribeURL(), key)
 }

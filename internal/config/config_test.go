@@ -91,3 +91,32 @@ profiles:
 		}
 	}
 }
+
+func TestTranscribeDefaultsToTheChatAPI(t *testing.T) {
+	cfg, err := load(t, `
+llm:
+  base_url: https://chat.example/v1
+  transcribe: {model: stt}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.LLM.TranscribeURL(); got != "https://chat.example/v1" {
+		t.Errorf("transcribe url = %s", got)
+	}
+	if got := cfg.LLM.TranscribeAPIKeyEnv(); got != LLMAPIKeyEnv {
+		t.Errorf("transcribe key env = %s", got)
+	}
+
+	cfg, err = load(t, `
+llm:
+  base_url: https://chat.example/v1
+  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.TranscribeURL() != "https://audio.example/v1" || cfg.LLM.TranscribeAPIKeyEnv() != "AUDIO_KEY" {
+		t.Errorf("transcribe = %s, %s", cfg.LLM.TranscribeURL(), cfg.LLM.TranscribeAPIKeyEnv())
+	}
+}

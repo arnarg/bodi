@@ -39,6 +39,13 @@ func (a *App) Check(ctx context.Context) []module.Check {
 			add("profile "+p.Name+" model", err, p.Model)
 		}
 	}
+	if t := a.Cfg.LLM.Transcribe; t.Model == "" {
+		out = append(out, module.Check{Name: "transcribe", Skip: true, Info: "llm.transcribe.model is not set"})
+	} else if a.Bot.Transcriber == nil {
+		out = append(out, module.Check{Name: "transcribe", Skip: true, Info: a.Cfg.LLM.TranscribeAPIKeyEnv() + " is not set"})
+	} else {
+		out = append(out, module.Check{Name: "transcribe", OK: true, Info: t.Model + " at " + a.Cfg.LLM.TranscribeURL()})
+	}
 	for _, p := range a.Router.Profiles() {
 		out = append(out, module.Check{Name: "profile " + p.Name + " tools", OK: true, Info: strings.Join(p.Tools.Names(), ", ")})
 	}

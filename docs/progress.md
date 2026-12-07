@@ -59,9 +59,10 @@
 | Item | Status | Notes |
 |---|---|---|
 | `llm.Message.Audio` → `input_audio` content parts | ✅ | The SDK documents only wav/mp3 but sends any format; OpenRouter's chat completions pass `aac`, `m4a`, `ogg`, … to the provider |
-| Voice messages transcribed once by `llm.transcribe_model`; transcript kept in `attachments_json` | ✅ | Recorded as `transcribe` agent runs; failures are retried next run; 8 MB cap. Quotes of a voice message quote its transcript |
+| Voice messages transcribed once by `llm.transcribe.model`; transcript kept in `attachments_json` | ✅ | Recorded as `transcribe` agent runs; failures are retried next run; 8 MB cap. Quotes of a voice message quote its transcript |
 | Console `/attach` knows audio extensions | ✅ | Go's built-in MIME table has none |
-| Tried against a real audio model and Signal voice notes | ⏳ | Check the content type Signal Android/iOS voice notes arrive with (expected `audio/aac`) and Icelandic transcription quality |
+| Transcription on its own API: `llm.transcribe.base_url` and `api_key_env` (default: the chat API and key) | ✅ | For chat APIs that reject audio parts, e.g. Command Code; `bodi check` reports the transcription model and URL |
+| Tried against a real audio model and Signal voice notes | ⏳ | Check the content type Signal Android/iOS voice notes arrive with (expected `audio/aac`) |
 
 ## 2026-12-07: memory ✅
 

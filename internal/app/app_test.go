@@ -15,6 +15,7 @@ import (
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/llm/fake"
+	"github.com/arnarg/bodi/internal/module"
 )
 
 const testConfig = `
@@ -225,5 +226,54 @@ func TestNotesModuleRenamed(t *testing.T) {
 	_, err = New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil || !strings.Contains(err.Error(), "now modules.memory") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTranscriberClient(t *testing.T) {
+	newApp := func(t *testing.T, transcribe string) *App {
+		t.Helper()
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "bodi.yaml")
+		body := strings.Replace(fmt.Sprintf(testConfig, dir), "  model: default-model\n", "  model: default-model\n"+transcribe, 1)
+		if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := New(context.Background(), cfg, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { a.Close() })
+		return a
+	}
+	check := func(a *App) module.Check {
+		for _, c := range a.Check(context.Background()) {
+			if c.Name == "transcribe" {
+				return c
+			}
+		}
+		t.Fatal("no transcribe check")
+		return module.Check{}
+	}
+	t.Setenv(config.LLMAPIKeyEnv, "chat-key")
+	t.Setenv("AUDIO_KEY", "")
+
+	if a := newApp(t, ""); a.Bot.Transcriber != nil || !check(a).Skip {
+		t.Errorf("without a model: transcriber %v, check %+v", a.Bot.Transcriber, check(a))
+	}
+	if a := newApp(t, "  transcribe: {model: stt}\n"); a.Bot.Transcriber != a.LLM || a.Bot.TranscribeModel != "stt" {
+		t.Error("same API: the chat client should be shared")
+	}
+	a := newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
+	if c := check(a); a.Bot.Transcriber != nil || !c.Skip || !strings.Contains(c.Info, "AUDIO_KEY") {
+		t.Errorf("missing key: transcriber %v, check %+v", a.Bot.Transcriber, c)
+	}
+	t.Setenv("AUDIO_KEY", "audio-key")
+	a = newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
+	if c := check(a); a.Bot.Transcriber == nil || a.Bot.Transcriber == a.LLM || !c.OK || c.Info != "stt at https://audio.example/v1" {
+		t.Errorf("own API: transcriber %v, check %+v", a.Bot.Transcriber, c)
 	}
 }

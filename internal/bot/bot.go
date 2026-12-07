@@ -19,6 +19,7 @@ import (
 	"github.com/arnarg/bodi/internal/chat"
 	"github.com/arnarg/bodi/internal/config"
 	"github.com/arnarg/bodi/internal/domain"
+	"github.com/arnarg/bodi/internal/llm"
 	"github.com/arnarg/bodi/internal/module"
 	"github.com/arnarg/bodi/internal/profile"
 	"github.com/arnarg/bodi/internal/store"
@@ -39,8 +40,10 @@ type Bot struct {
 	Reactors map[string]module.ReactionHandler
 	// Readers maps module name → handler for read receipts of its notices.
 	Readers map[string]module.ReadHandler
-	// TranscribeModel turns voice messages into text (llm.transcribe_model);
-	// empty leaves them described as [voice message].
+	// Transcriber and TranscribeModel turn voice messages into text
+	// (llm.transcribe); either unset leaves them described as a voice
+	// message.
+	Transcriber     llm.Model
 	TranscribeModel string
 	BotName         string
 	Location        *time.Location

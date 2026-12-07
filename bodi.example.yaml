@@ -1,5 +1,6 @@
 # bodi configuration. Secrets come from the environment:
 #   BODI_LLM_API_KEY     OpenRouter (or any OpenAI-compatible) API key
+#   (llm.transcribe.api_key_env names another key's variable, if set)
 #   BODI_NORISH_API_KEY  meals module: norish → Settings → User → API keys
 #
 # Any value may reference environment variables as ${NAME} or
@@ -25,7 +26,12 @@ household:
 llm:
   base_url: https://openrouter.ai/api/v1
   model: "" # default chat model for profiles that don't set one
-  transcribe_model: "" # voice messages → text, once; needs audio input, e.g. google/gemini-2.5-flash
+  # Voice messages → text, once. The model needs audio input. Set base_url
+  # and api_key_env when the chat API doesn't take audio.
+  transcribe:
+    model: "" # e.g. google/gemini-2.5-flash; empty: voice messages are only described
+    # base_url: https://openrouter.ai/api/v1 # default: llm.base_url
+    # api_key_env: BODI_OPENROUTER_API_KEY   # default: BODI_LLM_API_KEY
 
 chat:
   transport: console # console | signal

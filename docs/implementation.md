@@ -91,8 +91,9 @@ core packages, never each other.
      `images` photos are fetched with `Transport.GetAttachment` and sent
      as image parts, older ones read `[sent a photo (not shown)]`. Voice
      messages (audio attachments) are transcribed the first time they are
-     in a history, by `llm.transcribe_model` (an `input_audio` part; a
-     `transcribe` agent run). The transcript is kept on the attachment in
+     in a history, by `llm.transcribe.model` (an `input_audio` part; a
+     `transcribe` agent run), on `llm.transcribe.base_url` with the key in
+     `llm.transcribe.api_key_env` when set, else the chat API and key. The transcript is kept on the attachment in
      `attachments_json` and reads `[voice message] what they said`;
      without a transcribe model or on failure (retried next run) it reads
      `[sent a voice message (…)]`;
@@ -143,7 +144,7 @@ model it (FTS5 in `mealstore/mirror.go`).
 See [`../bodi.example.yaml`](../bodi.example.yaml).
 
 - **Core sections:** `data_dir`, `listen_addr`, `timezone`, `bot_name`,
-  `household`, `llm` (`base_url`, `model`, `transcribe_model`), `chat`,
+  `household`, `llm` (`base_url`, `model`, `transcribe`), `chat`,
   `signal`, `profiles`.
 - **Module sections:** `modules.<name>`, decoded by the module with unknown
   keys rejected.
@@ -151,7 +152,8 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
   (relative to the config file), `model` (default `llm.model`), `tools`,
   `reply`, `history` (40), `max_steps` (8), `images` (4; 0 for models
   without image input), `allow_strangers`.
-- **Secrets come from the environment:** `BODI_LLM_API_KEY`, and per
+- **Secrets come from the environment:** `BODI_LLM_API_KEY` (and the
+  variable `llm.transcribe.api_key_env` names, if set), and per
   module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;
   it doesn't fail startup. With no LLM key the bot answers `ping` and
   explains that it has no model.

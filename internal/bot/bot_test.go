@@ -436,7 +436,7 @@ func TestVoiceMessagesAreTranscribedOnce(t *testing.T) {
 		return &llm.Response{Content: " Let's have pizza tonight.\n", Usage: llm.Usage{TokensIn: 7}}, nil
 	}}
 	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, Model: "chat"})
-	b.TranscribeModel = "stt"
+	b.Transcriber, b.TranscribeModel = model, "stt"
 	if err := b.Serve(context.Background()); err != nil {
 		t.Fatal(err)
 	}

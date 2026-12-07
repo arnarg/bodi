@@ -182,7 +182,6 @@ pattern that matches nothing does.
 
 - `memory.search_history`: FTS5 over the message log, limited to
   conversations the speaker is in, for "what did we decide last week?".
-  Use the `trigram` tokenizer, since `unicode61` doesn't stem Icelandic.
 - Embeddings when memories outgrow the prompt: float32 BLOBs in SQLite,
   brute-force cosine in Go, combined with FTS5.
 - A digest after consolidation ("I picked up 3 things yesterday: …") so

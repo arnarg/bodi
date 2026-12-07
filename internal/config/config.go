@@ -64,10 +64,40 @@ type LLM struct {
 	// Model is the default chat model for profiles that don't set one
 	// (OpenRouter ids are "vendor/model").
 	Model string `yaml:"model"`
-	// TranscribeModel transcribes voice messages (once; the transcript is
-	// kept in the message log). It needs audio input, e.g.
-	// google/gemini-2.5-flash. Empty: voice messages are only described.
-	TranscribeModel string `yaml:"transcribe_model"`
+	// Transcribe turns voice messages into text for the chat model.
+	Transcribe Transcribe `yaml:"transcribe"`
+}
+
+// Transcribe is the model that transcribes voice messages (once; the
+// transcript is kept in the message log). It may live on another
+// OpenAI-compatible API than the chat models, since not every API accepts
+// audio.
+type Transcribe struct {
+	// BaseURL defaults to llm.base_url.
+	BaseURL string `yaml:"base_url"`
+	// APIKeyEnv names the environment variable holding this API's key;
+	// default BODI_LLM_API_KEY.
+	APIKeyEnv string `yaml:"api_key_env"`
+	// Model needs audio input, e.g. google/gemini-2.5-flash. Empty: voice
+	// messages are only described.
+	Model string `yaml:"model"`
+}
+
+// TranscribeURL is the API the transcription model is called on.
+func (l LLM) TranscribeURL() string {
+	if l.Transcribe.BaseURL != "" {
+		return l.Transcribe.BaseURL
+	}
+	return l.BaseURL
+}
+
+// TranscribeAPIKeyEnv is the environment variable holding the
+// transcription API's key.
+func (l LLM) TranscribeAPIKeyEnv() string {
+	if l.Transcribe.APIKeyEnv != "" {
+		return l.Transcribe.APIKeyEnv
+	}
+	return LLMAPIKeyEnv
 }
 
 type Chat struct {

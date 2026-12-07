@@ -27,7 +27,7 @@ const transcribePrompt = "You transcribe voice messages from a family group chat
 	"If nothing intelligible is said, reply with exactly " + noSpeech + "."
 
 func (b *Bot) canTranscribe() bool {
-	return b.TranscribeModel != "" && b.Runner != nil && b.Runner.Model != nil
+	return b.TranscribeModel != "" && b.Transcriber != nil
 }
 
 // voiceMessage returns the bracketed note for attachment j of m (a voice
@@ -72,7 +72,7 @@ func (b *Bot) transcribe(ctx context.Context, p *profile.Profile, conv chat.Conv
 		return "", errTooLarge
 	}
 	start := time.Now()
-	res, err := b.Runner.Model.Complete(ctx, b.TranscribeModel, []llm.Message{
+	res, err := b.Transcriber.Complete(ctx, b.TranscribeModel, []llm.Message{
 		{Role: llm.RoleSystem, Content: transcribePrompt},
 		{Role: llm.RoleUser, Content: "Transcribe this voice message.", Audio: []llm.Audio{{Format: a.AudioFormat(), Data: data}}},
 	}, nil)
