@@ -13,7 +13,7 @@ import (
 // JSONFunc answers one CompleteJSON call.
 type JSONFunc func(model string, msgs []llm.Message, schemaName string) (string, error)
 
-// Model is a scripted llm.Model.
+// Model is a scripted llm.Model and llm.Transcriber.
 type Model struct {
 	mu sync.Mutex
 	// JSON answers CompleteJSON; nil returns an error.
@@ -22,6 +22,8 @@ type Model struct {
 	Responses []*llm.Response
 	// Func answers Complete once Responses is exhausted.
 	Func func(model string, msgs []llm.Message, tools []llm.ToolSchema) (*llm.Response, error)
+	// TranscribeFunc answers Transcribe; nil returns an error.
+	TranscribeFunc func(model string, audio llm.Audio) (*llm.Transcription, error)
 	// Calls records every request.
 	Calls []Call
 }
@@ -71,4 +73,14 @@ func (m *Model) CompleteJSON(_ context.Context, model string, msgs []llm.Message
 	}
 	out, err := f(model, msgs, schemaName)
 	return out, llm.Usage{TokensIn: 10, TokensOut: 5}, err
+}
+
+func (m *Model) Transcribe(_ context.Context, model string, audio llm.Audio) (*llm.Transcription, error) {
+	m.mu.Lock()
+	f := m.TranscribeFunc
+	m.mu.Unlock()
+	if f == nil {
+		return nil, errors.New("fake: no transcribe func")
+	}
+	return f(model, audio)
 }

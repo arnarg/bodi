@@ -425,16 +425,18 @@ func TestVoiceMessagesAreTranscribedOnce(t *testing.T) {
 		files: map[string][]byte{"v1": []byte("aac")},
 	}
 	var transcribed int
-	model := &fake.Model{Func: func(model string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
-		if model != "stt" {
+	model := &fake.Model{
+		Func: func(string, []llm.Message, []llm.ToolSchema) (*llm.Response, error) {
 			return &llm.Response{Content: "pizza"}, nil
-		}
-		transcribed++
-		if a := msgs[1].Audio; len(a) != 1 || a[0].Format != "aac" || string(a[0].Data) != "aac" {
-			t.Errorf("transcription audio = %+v", a)
-		}
-		return &llm.Response{Content: " Let's have pizza tonight.\n", Usage: llm.Usage{TokensIn: 7}}, nil
-	}}
+		},
+		TranscribeFunc: func(model string, a llm.Audio) (*llm.Transcription, error) {
+			transcribed++
+			if model != "stt" || a.Format != "aac" || string(a.Data) != "aac" {
+				t.Errorf("transcribe %s %+v", model, a)
+			}
+			return &llm.Transcription{Text: " Let's have pizza tonight.\n", Seconds: 2, Usage: llm.Usage{TokensIn: 7}}, nil
+		},
+	}
 	b := newBot(t, tr, model, config.Profile{Name: "g", Conversations: []string{"group:g1"}, Model: "chat"})
 	b.Transcriber, b.TranscribeModel = model, "stt"
 	if err := b.Serve(context.Background()); err != nil {
@@ -454,17 +456,17 @@ func TestVoiceMessagesAreTranscribedOnce(t *testing.T) {
 		t.Fatalf("history has %d messages, want %d", len(hist), len(want))
 	}
 	for i, w := range want {
-		if hist[i].Content != w || len(hist[i].Audio) != 0 {
-			t.Errorf("message %d = %q (audio %d), want %q", i, hist[i].Content, len(hist[i].Audio), w)
+		if hist[i].Content != w {
+			t.Errorf("message %d = %q, want %q", i, hist[i].Content, w)
 		}
 	}
-	var kind, transcript string
+	var summary, transcript string
 	var tokens int
-	if err := b.Store.DB().QueryRow(`SELECT kind, transcript_json, tokens_in FROM agent_runs WHERE kind = 'transcribe'`).Scan(&kind, &transcript, &tokens); err != nil {
+	if err := b.Store.DB().QueryRow(`SELECT input_summary, transcript_json, tokens_in FROM agent_runs WHERE kind = 'transcribe'`).Scan(&summary, &transcript, &tokens); err != nil {
 		t.Fatal(err)
 	}
-	if transcript != `"Let's have pizza tonight."` || tokens != 7 {
-		t.Errorf("transcribe run: %s, %d tokens", transcript, tokens)
+	if summary != "voice message, aac, 0 KB, 2 s" || transcript != `"Let's have pizza tonight."` || tokens != 7 {
+		t.Errorf("transcribe run: %s, %s, %d tokens", summary, transcript, tokens)
 	}
 
 	// The transcript is kept: the next run doesn't transcribe again.

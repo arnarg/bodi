@@ -18,13 +18,8 @@ import (
 // 1 MB for several minutes.
 const maxVoiceBytes = 8 << 20
 
-// noSpeech is what the transcriber answers for a clip without words.
+// noSpeech stands in for an empty transcript (a clip without words).
 const noSpeech = "(no speech)"
-
-const transcribePrompt = "You transcribe voice messages from a family group chat. " +
-	"Write down exactly what is said, in the language it is spoken in. " +
-	"Reply with the transcript only: no quotes, labels, translation or commentary. " +
-	"If nothing intelligible is said, reply with exactly " + noSpeech + "."
 
 func (b *Bot) canTranscribe() bool {
 	return b.TranscribeModel != "" && b.Transcriber != nil
@@ -62,7 +57,7 @@ func (b *Bot) voiceMessage(ctx context.Context, p *profile.Profile, conv chat.Co
 var errTooLarge = errors.New("voice message too large")
 
 // transcribe fetches a voice message and has the transcription model write
-// it down. The call is recorded as an agent run of kind "transcribe".
+// it down (the /audio/transcriptions endpoint). The call is recorded as an agent run of kind "transcribe".
 func (b *Bot) transcribe(ctx context.Context, p *profile.Profile, conv chat.Conversation, m store.LoggedMessage, a chat.Attachment) (string, error) {
 	data, err := b.Transport.GetAttachment(ctx, conv, a.ID)
 	if err != nil {
@@ -72,22 +67,23 @@ func (b *Bot) transcribe(ctx context.Context, p *profile.Profile, conv chat.Conv
 		return "", errTooLarge
 	}
 	start := time.Now()
-	res, err := b.Transcriber.Complete(ctx, b.TranscribeModel, []llm.Message{
-		{Role: llm.RoleSystem, Content: transcribePrompt},
-		{Role: llm.RoleUser, Content: "Transcribe this voice message.", Audio: []llm.Audio{{Format: a.AudioFormat(), Data: data}}},
-	}, nil)
+	res, err := b.Transcriber.Transcribe(ctx, b.TranscribeModel, llm.Audio{Format: a.AudioFormat(), Data: data})
 	var text string
 	var usage llm.Usage
+	summary := fmt.Sprintf("voice message, %s, %d KB", a.AudioFormat(), len(data)>>10)
 	if err == nil {
 		usage = res.Usage
-		text = strings.TrimSpace(res.Content)
+		if res.Seconds > 0 {
+			summary += fmt.Sprintf(", %.0f s", res.Seconds)
+		}
+		text = strings.TrimSpace(res.Text)
 		if text == "" {
 			text = noSpeech
 		}
 	}
 	if _, rerr := b.Store.RecordAgentRun(context.WithoutCancel(ctx), store.AgentRun{
 		Kind: "transcribe", Profile: p.Name, ConversationID: conv.ID, Trigger: fmt.Sprintf("%s@%d", m.AuthorID, m.SentTS),
-		Model: b.TranscribeModel, InputSummary: fmt.Sprintf("voice message, %s, %d KB", a.AudioFormat(), len(data)>>10),
+		Model: b.TranscribeModel, InputSummary: summary,
 		Transcript: text, TokensIn: usage.TokensIn, TokensOut: usage.TokensOut, Duration: time.Since(start), Err: err,
 	}); rerr != nil {
 		b.log().Error("record agent run", "err", rerr)

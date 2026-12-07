@@ -264,8 +264,8 @@ func TestTranscriberClient(t *testing.T) {
 	if a := newApp(t, ""); a.Bot.Transcriber != nil || !check(a).Skip {
 		t.Errorf("without a model: transcriber %v, check %+v", a.Bot.Transcriber, check(a))
 	}
-	if a := newApp(t, "  transcribe: {model: stt}\n"); a.Bot.Transcriber != a.LLM || a.Bot.TranscribeModel != "stt" {
-		t.Error("same API: the chat client should be shared")
+	if a := newApp(t, "  transcribe: {model: stt}\n"); a.Bot.Transcriber == nil || a.Bot.TranscribeModel != "stt" || check(a).Info != "stt at https://openrouter.ai/api/v1" {
+		t.Errorf("chat API: transcriber %v, check %+v", a.Bot.Transcriber, check(a))
 	}
 	a := newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
 	if c := check(a); a.Bot.Transcriber != nil || !c.Skip || !strings.Contains(c.Info, "AUDIO_KEY") {
@@ -273,7 +273,7 @@ func TestTranscriberClient(t *testing.T) {
 	}
 	t.Setenv("AUDIO_KEY", "audio-key")
 	a = newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
-	if c := check(a); a.Bot.Transcriber == nil || a.Bot.Transcriber == a.LLM || !c.OK || c.Info != "stt at https://audio.example/v1" {
+	if c := check(a); a.Bot.Transcriber == nil || !c.OK || c.Info != "stt at https://audio.example/v1" {
 		t.Errorf("own API: transcriber %v, check %+v", a.Bot.Transcriber, c)
 	}
 }

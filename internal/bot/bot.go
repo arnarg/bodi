@@ -43,7 +43,7 @@ type Bot struct {
 	// Transcriber and TranscribeModel turn voice messages into text
 	// (llm.transcribe); either unset leaves them described as a voice
 	// message.
-	Transcriber     llm.Model
+	Transcriber     llm.Transcriber
 	TranscribeModel string
 	BotName         string
 	Location        *time.Location

@@ -262,18 +262,16 @@ func (a *App) serveHealth(ctx context.Context) error {
 	}
 }
 
-// transcriber is the client for llm.transcribe: the chat client when it
-// uses the same API and key, otherwise its own. nil when transcription is
-// off or its key is missing.
-func (a *App) transcriber(opts Options) llm.Model {
-	t := a.Cfg.LLM.Transcribe
-	switch {
-	case t.Model == "":
+// transcriber is the client for llm.transcribe (its own API and key, by
+// default the chat model's). nil when transcription is off or its key is
+// missing.
+func (a *App) transcriber(opts Options) llm.Transcriber {
+	if a.Cfg.LLM.Transcribe.Model == "" {
 		return nil
-	case opts.LLM != nil:
-		return opts.LLM
-	case t.BaseURL == "" && t.APIKeyEnv == "":
-		return a.LLM
+	}
+	if opts.LLM != nil {
+		t, _ := opts.LLM.(llm.Transcriber) // test fakes
+		return t
 	}
 	key, err := config.Secret(a.Cfg.LLM.TranscribeAPIKeyEnv())
 	if err != nil {

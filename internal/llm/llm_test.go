@@ -26,15 +26,3 @@ func TestUserImagesBecomeContentParts(t *testing.T) {
 		}
 	}
 }
-
-func TestUserAudioBecomesInputAudioPart(t *testing.T) {
-	b, err := json.Marshal(toOpenAIMessages([]Message{
-		{Role: RoleUser, Content: "Transcribe this.", Audio: []Audio{{Format: "aac", Data: []byte("aac")}}},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"input_audio":{"data":"YWFj","format":"aac"},"type":"input_audio"}`; !strings.Contains(string(b), want) {
-		t.Errorf("missing %s in %s", want, b)
-	}
-}

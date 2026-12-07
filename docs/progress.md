@@ -58,10 +58,11 @@
 
 | Item | Status | Notes |
 |---|---|---|
-| `llm.Message.Audio` → `input_audio` content parts | ✅ | The SDK documents only wav/mp3 but sends any format; OpenRouter's chat completions pass `aac`, `m4a`, `ogg`, … to the provider |
+| `llm.Transcriber`: `POST /audio/transcriptions` with base64 JSON (`input_audio`) | ✅ | Transcription models only (Voxtral, Whisper, …), not chat models with audio input: chat completions no longer carry audio. OpenAI's own endpoint wants multipart; OpenRouter takes JSON. Providers time out after 60 s of processing |
 | Voice messages transcribed once by `llm.transcribe.model`; transcript kept in `attachments_json` | ✅ | Recorded as `transcribe` agent runs; failures are retried next run; 8 MB cap. Quotes of a voice message quote its transcript |
 | Console `/attach` knows audio extensions | ✅ | Go's built-in MIME table has none |
-| Transcription on its own API: `llm.transcribe.base_url` and `api_key_env` (default: the chat API and key) | ✅ | For chat APIs that reject audio parts, e.g. Command Code; `bodi check` reports the transcription model and URL |
+| Transcription on its own API: `llm.transcribe.base_url` and `api_key_env` (default: the chat API and key) | ✅ | For chat APIs without transcription models, e.g. Command Code; `bodi check` reports the transcription model and URL |
+| API errors carry the provider's reason | ✅ | The SDK's error text is only "400 Bad Request"; `llm` appends the provider's message, so `agent_runs.error` and logs say why |
 | Tried against a real audio model and Signal voice notes | ⏳ | Check the content type Signal Android/iOS voice notes arrive with (expected `audio/aac`) |
 
 ## 2026-12-07: memory ✅

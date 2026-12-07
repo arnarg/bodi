@@ -69,16 +69,17 @@ type LLM struct {
 }
 
 // Transcribe is the model that transcribes voice messages (once; the
-// transcript is kept in the message log). It may live on another
-// OpenAI-compatible API than the chat models, since not every API accepts
-// audio.
+// transcript is kept in the message log), called on the API's
+// /audio/transcriptions endpoint. It may live on another API than the chat
+// models, since not every API has transcription models.
 type Transcribe struct {
 	// BaseURL defaults to llm.base_url.
 	BaseURL string `yaml:"base_url"`
 	// APIKeyEnv names the environment variable holding this API's key;
 	// default BODI_LLM_API_KEY.
 	APIKeyEnv string `yaml:"api_key_env"`
-	// Model needs audio input, e.g. google/gemini-2.5-flash. Empty: voice
+	// Model is a transcription model, e.g.
+	// mistralai/voxtral-mini-transcribe-3-0 (not a chat model). Empty: voice
 	// messages are only described.
 	Model string `yaml:"model"`
 }

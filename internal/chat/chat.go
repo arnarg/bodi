@@ -80,7 +80,7 @@ type Attachment struct {
 }
 
 // audioFormats maps audio MIME types to the input_audio format names
-// chat-completions providers use. Signal voice notes are audio/aac.
+// transcription APIs use. Signal voice notes are audio/aac.
 var audioFormats = map[string]string{
 	"audio/aac": "aac", "audio/x-aac": "aac",
 	"audio/mp4": "m4a", "audio/m4a": "m4a", "audio/x-m4a": "m4a",

@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -39,9 +41,6 @@ type Message struct {
 	// Images go with a RoleUser message's text (needs a vision model).
 	// Never serialized: transcripts stored in the database stay small.
 	Images []Image `json:"-"`
-	// Audio goes with a RoleUser message's text (needs a model with audio
-	// input). Never serialized, like Images.
-	Audio []Audio `json:"-"`
 }
 
 // Image is an inline image.
@@ -50,7 +49,7 @@ type Image struct {
 	Data     []byte
 }
 
-// Audio is an inline audio clip.
+// Audio is an audio clip to transcribe.
 type Audio struct {
 	Format string // input_audio format: aac, m4a, mp3, ogg, wav, flac, aiff
 	Data   []byte
@@ -110,7 +109,7 @@ func (m *OpenAI) Complete(ctx context.Context, model string, msgs []Message, too
 	}
 	resp, err := m.client.Chat.Completions.New(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, apiError(err)
 	}
 	out := &Response{Usage: usage(resp)}
 	if len(resp.Choices) == 0 {
@@ -143,7 +142,7 @@ func (m *OpenAI) CompleteJSON(ctx context.Context, model string, msgs []Message,
 		},
 	})
 	if err != nil {
-		return "", Usage{}, err
+		return "", Usage{}, apiError(err)
 	}
 	if len(resp.Choices) == 0 {
 		return "", usage(resp), ErrEmptyResponse
@@ -162,7 +161,7 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 		case RoleSystem:
 			out = append(out, openai.SystemMessage(m.Content))
 		case RoleUser:
-			if len(m.Images) == 0 && len(m.Audio) == 0 {
+			if len(m.Images) == 0 {
 				out = append(out, openai.UserMessage(m.Content))
 				continue
 			}
@@ -170,13 +169,6 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 			for _, img := range m.Images {
 				parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
 					URL: "data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
-				}))
-			}
-			for _, a := range m.Audio {
-				// The SDK documents only wav and mp3 (OpenAI's own limit);
-				// OpenRouter passes any format the provider takes.
-				parts = append(parts, openai.InputAudioContentPart(openai.ChatCompletionContentPartInputAudioInputAudioParam{
-					Data: base64.StdEncoding.EncodeToString(a.Data), Format: a.Format,
 				}))
 			}
 			out = append(out, openai.UserMessage(parts))
@@ -215,4 +207,25 @@ func toOpenAITools(tools []ToolSchema) []openai.ChatCompletionToolUnionParam {
 		})
 	}
 	return out
+}
+
+// apiError adds the provider's reason to an API error: the SDK's Error()
+// only says "400 Bad Request", which leaves agent_runs and logs without the
+// cause (an unknown model, an unsupported format, …).
+func apiError(err error) error {
+	var e *openai.Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	msg := e.Message
+	if msg == "" {
+		msg = e.RawJSON()
+	}
+	if msg = strings.TrimSpace(msg); msg == "" {
+		return err
+	}
+	if len(msg) > 500 {
+		msg = msg[:500] + "…"
+	}
+	return fmt.Errorf("%w: %s", err, msg)
 }

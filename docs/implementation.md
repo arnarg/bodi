@@ -91,9 +91,10 @@ core packages, never each other.
      `images` photos are fetched with `Transport.GetAttachment` and sent
      as image parts, older ones read `[sent a photo (not shown)]`. Voice
      messages (audio attachments) are transcribed the first time they are
-     in a history, by `llm.transcribe.model` (an `input_audio` part; a
-     `transcribe` agent run), on `llm.transcribe.base_url` with the key in
-     `llm.transcribe.api_key_env` when set, else the chat API and key. The transcript is kept on the attachment in
+     in a history, by `llm.transcribe.model` (`POST /audio/transcriptions`
+     with base64 JSON; a `transcribe` agent run) on `llm.transcribe.base_url`
+     with the key in `llm.transcribe.api_key_env` when set, else the chat
+     API and key. The transcript is kept on the attachment in
      `attachments_json` and reads `[voice message] what they said`;
      without a transcribe model or on failure (retried next run) it reads
      `[sent a voice message (…)]`;
