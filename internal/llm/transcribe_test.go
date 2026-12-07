@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +36,45 @@ func TestTranscribeSendsBase64JSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Text != "Let's have pizza." || res.Seconds != 2.5 || res.Usage != (Usage{TokensIn: 20, TokensOut: 5}) {
+		t.Errorf("transcription = %+v", res)
+	}
+}
+
+func TestTranscribeUploadsMultipart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/audio/transcriptions" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("authorization = %q, want none without a key", got)
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.FormValue("model"); got != "parakeet" {
+			t.Errorf("model = %q", got)
+		}
+		if got := r.FormValue("response_format"); got != "json" {
+			t.Errorf("response_format = %q", got)
+		}
+		f, h, err := r.FormFile("file")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(f)
+		if h.Filename != "voice.aac" || h.Header.Get("Content-Type") != "audio/aac" || string(data) != "aac" {
+			t.Errorf("file = %s (%s): %q", h.Filename, h.Header.Get("Content-Type"), data)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"Let's have pizza.","duration":2.5}`))
+	}))
+	defer srv.Close()
+
+	res, err := NewTranscriber(srv.URL+"/v1", "", true).Transcribe(context.Background(), "parakeet", Audio{Format: "aac", Data: []byte("aac")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "Let's have pizza." || res.Seconds != 2.5 || res.Usage != (Usage{}) {
 		t.Errorf("transcription = %+v", res)
 	}
 }

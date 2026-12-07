@@ -109,9 +109,11 @@ core packages, never each other.
      as image parts, older ones read `[sent a photo (not shown)]`. Voice
      messages (audio attachments) are transcribed when they arrive, or the
      first time they are in a history if that failed, by `llm.transcribe.model` (`POST /audio/transcriptions`
-     with base64 JSON; a `transcribe` agent run) on `llm.transcribe.base_url`
-     with the key in `llm.transcribe.api_key_env` when set, else the chat
-     API and key. The transcript is kept on the attachment in
+     with base64 JSON, or a multipart file upload with
+     `llm.transcribe.upload: multipart`; a `transcribe` agent run) on
+     `llm.transcribe.base_url` with the key in `llm.transcribe.api_key_env`
+     when set, else the chat API and key. A `base_url` of its own may go
+     without a key (a local server such as CrispASR). The transcript is kept on the attachment in
      `attachments_json` and reads `[voice message] what they said`;
      without a transcribe model or on failure (retried next run) it reads
      `[sent a voice message (…)]`;
@@ -180,7 +182,8 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 - **Secrets come from the environment:** `BODI_LLM_API_KEY` (and the
   variable `llm.transcribe.api_key_env` names, if set), and per
   module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;
-  it doesn't fail startup. With no LLM key the bot answers `ping` and
+  it doesn't fail startup. The exception is the transcription key with a
+  `llm.transcribe.base_url` of its own: it's sent without one. With no LLM key the bot answers `ping` and
   explains that it has no model.
 - **Environment substitution** (`config/env.go`): any scalar value may
   reference `${NAME}` (an error if unset) or `${NAME:-default}`; write

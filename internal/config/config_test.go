@@ -126,6 +126,23 @@ llm:
 	}
 }
 
+func TestTranscribeUpload(t *testing.T) {
+	cfg, err := load(t, "llm:\n  transcribe: {model: stt}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.Transcribe.Upload != UploadJSON {
+		t.Errorf("default upload = %q, want json", cfg.LLM.Transcribe.Upload)
+	}
+	cfg, err = load(t, "llm:\n  transcribe: {model: stt, upload: multipart}\n")
+	if err != nil || cfg.LLM.Transcribe.Upload != UploadMultipart {
+		t.Errorf("upload = %v, %v", cfg, err)
+	}
+	if _, err := load(t, "llm:\n  transcribe: {model: stt, upload: form}\n"); err == nil || !strings.Contains(err.Error(), "llm.transcribe.upload") {
+		t.Errorf("err = %v, want an upload error", err)
+	}
+}
+
 func TestProfileRules(t *testing.T) {
 	cfg, err := load(t, `
 household:

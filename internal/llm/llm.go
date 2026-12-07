@@ -88,7 +88,10 @@ type Model interface {
 var ErrEmptyResponse = errors.New("llm: empty response")
 
 // OpenAI implements Model with the official SDK and a configurable base URL.
-type OpenAI struct{ client openai.Client }
+type OpenAI struct {
+	client    openai.Client
+	multipart bool // Transcribe uploads multipart instead of base64 JSON
+}
 
 // NewOpenAI returns a client for baseURL (e.g. https://openrouter.ai/api/v1).
 func NewOpenAI(baseURL, apiKey string) *OpenAI {

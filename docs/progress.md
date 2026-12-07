@@ -95,6 +95,14 @@
 | `agent.Tool.Guidance`: how-to lines shown only to profiles that allow the tool; memory's moved there | ✅ | |
 | `/react` on the console confirming a rule; a real model using `rules.add` only when asked and staying quiet on false matches | ⏳ | |
 
+## 2026-12-07: local transcription ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `llm.transcribe.upload: multipart` (default `json`) | ✅ | The SDK's `audio.transcriptions` call: a `file` part named `voice.<format>`, `model`, `response_format=json`. For OpenAI, CrispASR, whisper.cpp, LocalAI. `duration` is read when `usage.seconds` is missing |
+| No key needed for a transcription API of its own | ✅ | With `llm.transcribe.base_url` set and its key variable empty, no Authorization header is sent; `bodi check` says "no API key". Through the chat API a missing key still disables transcription |
+| Tried against CrispASR with a Signal voice note (`audio/aac`) | ⏳ | Its built-in decoders may not read raw AAC on Linux; if not, transcode (ffmpeg) before upload |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

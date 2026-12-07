@@ -266,17 +266,23 @@ func TestTranscriberClient(t *testing.T) {
 	if a := newApp(t, ""); a.Bot.Transcriber != nil || !check(a).Skip {
 		t.Errorf("without a model: transcriber %v, check %+v", a.Bot.Transcriber, check(a))
 	}
-	if a := newApp(t, "  transcribe: {model: stt}\n"); a.Bot.Transcriber == nil || a.Bot.TranscribeModel != "stt" || check(a).Info != "stt at https://openrouter.ai/api/v1" {
+	if a := newApp(t, "  transcribe: {model: stt}\n"); a.Bot.Transcriber == nil || a.Bot.TranscribeModel != "stt" || check(a).Info != "stt at https://openrouter.ai/api/v1, json upload" {
 		t.Errorf("chat API: transcriber %v, check %+v", a.Bot.Transcriber, check(a))
 	}
-	a := newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
-	if c := check(a); a.Bot.Transcriber != nil || !c.Skip || !strings.Contains(c.Info, "AUDIO_KEY") {
-		t.Errorf("missing key: transcriber %v, check %+v", a.Bot.Transcriber, c)
+	// A local server needs no key; the chat API does.
+	a := newApp(t, "  transcribe: {base_url: http://localhost:8080/v1, api_key_env: AUDIO_KEY, model: stt, upload: multipart}\n")
+	if c := check(a); a.Bot.Transcriber == nil || !c.OK || c.Info != "stt at http://localhost:8080/v1, multipart upload, no API key" {
+		t.Errorf("own API without a key: transcriber %v, check %+v", a.Bot.Transcriber, c)
 	}
 	t.Setenv("AUDIO_KEY", "audio-key")
 	a = newApp(t, "  transcribe: {base_url: https://audio.example/v1, api_key_env: AUDIO_KEY, model: stt}\n")
-	if c := check(a); a.Bot.Transcriber == nil || !c.OK || c.Info != "stt at https://audio.example/v1" {
+	if c := check(a); a.Bot.Transcriber == nil || !c.OK || c.Info != "stt at https://audio.example/v1, json upload" {
 		t.Errorf("own API: transcriber %v, check %+v", a.Bot.Transcriber, c)
+	}
+	t.Setenv(config.LLMAPIKeyEnv, "")
+	a = newApp(t, "  transcribe: {model: stt}\n")
+	if c := check(a); a.Bot.Transcriber != nil || !c.Skip || !strings.Contains(c.Info, config.LLMAPIKeyEnv) {
+		t.Errorf("chat API without a key: transcriber %v, check %+v", a.Bot.Transcriber, c)
 	}
 }
 

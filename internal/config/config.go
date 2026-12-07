@@ -91,7 +91,16 @@ type Transcribe struct {
 	// mistralai/voxtral-mini-transcribe-3-0 (not a chat model). Empty: voice
 	// messages are only described.
 	Model string `yaml:"model"`
+	// Upload is how the clip is sent: json (base64, OpenRouter's form) or
+	// multipart (a file upload: OpenAI, CrispASR, whisper.cpp, LocalAI, …).
+	Upload string `default:"json" yaml:"upload"`
 }
+
+// Upload values.
+const (
+	UploadJSON      = "json"
+	UploadMultipart = "multipart"
+)
 
 // TranscribeURL is the API the transcription model is called on.
 func (l LLM) TranscribeURL() string {
@@ -383,6 +392,11 @@ func (c *Config) validate() error {
 		}
 	}
 
+	switch c.LLM.Transcribe.Upload {
+	case UploadJSON, UploadMultipart:
+	default:
+		errs = append(errs, fmt.Errorf("llm.transcribe.upload %q: want json or multipart", c.LLM.Transcribe.Upload))
+	}
 	switch c.Chat.Transport {
 	case "console":
 	case "signal":

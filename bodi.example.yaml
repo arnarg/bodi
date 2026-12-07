@@ -32,11 +32,14 @@ llm:
   model: "" # default chat model for profiles that don't set one
   # Voice messages → text, once, with a transcription model
   # (/audio/transcriptions). Set base_url and api_key_env when the chat API
-  # has no transcription models.
+  # has no transcription models. With a base_url of its own the key is
+  # optional (a local server, e.g. CrispASR: http://localhost:8080/v1 and
+  # upload: multipart).
   transcribe:
     model: "" # e.g. mistralai/voxtral-mini-transcribe-3-0; empty: voice messages are only described
     # base_url: https://openrouter.ai/api/v1 # default: llm.base_url
     # api_key_env: BODI_OPENROUTER_API_KEY   # default: BODI_LLM_API_KEY
+    # upload: json # json: base64 (OpenRouter); multipart: a file upload (OpenAI, CrispASR, whisper.cpp)
 
 chat:
   transport: console # console | signal

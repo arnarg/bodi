@@ -44,7 +44,11 @@ func (a *App) Check(ctx context.Context) []module.Check {
 	} else if a.Bot.Transcriber == nil {
 		out = append(out, module.Check{Name: "transcribe", Skip: true, Info: a.Cfg.LLM.TranscribeAPIKeyEnv() + " is not set"})
 	} else {
-		out = append(out, module.Check{Name: "transcribe", OK: true, Info: t.Model + " at " + a.Cfg.LLM.TranscribeURL()})
+		info := t.Model + " at " + a.Cfg.LLM.TranscribeURL() + ", " + t.Upload + " upload"
+		if _, err := config.Secret(a.Cfg.LLM.TranscribeAPIKeyEnv()); err != nil {
+			info += ", no API key"
+		}
+		out = append(out, module.Check{Name: "transcribe", OK: true, Info: info})
 	}
 	for _, p := range a.Router.Profiles() {
 		out = append(out, module.Check{Name: "profile " + p.Name + " tools", OK: true, Info: strings.Join(p.Tools.Names(), ", ")})

@@ -268,20 +268,26 @@ func (a *App) serveHealth(ctx context.Context) error {
 }
 
 // transcriber is the client for llm.transcribe (its own API and key, by
-// default the chat model's). nil when transcription is off or its key is
-// missing.
+// default the chat model's). nil when transcription is off, or when it
+// uses the chat API and that key is missing. A transcription API of its
+// own (llm.transcribe.base_url) may go without a key, as a local server
+// does.
 func (a *App) transcriber(opts Options) llm.Transcriber {
-	if a.Cfg.LLM.Transcribe.Model == "" {
+	t := a.Cfg.LLM.Transcribe
+	if t.Model == "" {
 		return nil
 	}
 	if opts.LLM != nil {
-		t, _ := opts.LLM.(llm.Transcriber) // test fakes
-		return t
+		tr, _ := opts.LLM.(llm.Transcriber) // test fakes
+		return tr
 	}
 	key, err := config.Secret(a.Cfg.LLM.TranscribeAPIKeyEnv())
 	if err != nil {
-		a.Log.Warn("voice transcription disabled", "reason", err)
-		return nil
+		if t.BaseURL == "" {
+			a.Log.Warn("voice transcription disabled", "reason", err)
+			return nil
+		}
+		a.Log.Info("voice transcription without an API key", "reason", err, "url", t.BaseURL)
 	}
-	return llm.NewOpenAI(a.Cfg.LLM.TranscribeURL(), key)
+	return llm.NewTranscriber(a.Cfg.LLM.TranscribeURL(), key, t.Upload == config.UploadMultipart)
 }
