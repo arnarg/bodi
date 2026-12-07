@@ -1,8 +1,10 @@
 package sched
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -54,6 +56,30 @@ func TestRunRecoversAndRecords(t *testing.T) {
 	}
 	if err := s.RunNow(context.Background(), "nope"); err == nil {
 		t.Fatal("unknown job ran")
+	}
+}
+
+func TestQuietJobLogsDoneAtDebug(t *testing.T) {
+	var buf bytes.Buffer
+	ok := func(context.Context) error { return nil }
+	fail := func(context.Context) error { return errors.New("nope") }
+	s := &Scheduler{Log: slog.New(slog.NewTextHandler(&buf, nil)), Jobs: []Job{
+		{Name: "m.loud", Every: time.Hour, Run: ok},
+		{Name: "m.quiet", Every: time.Hour, Quiet: true, Run: ok},
+		{Name: "m.quietfail", Every: time.Hour, Quiet: true, Run: fail},
+	}}
+	for _, j := range s.Jobs {
+		_ = s.RunNow(context.Background(), j.Name)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "job=m.loud") {
+		t.Errorf("loud job not logged:\n%s", out)
+	}
+	if strings.Contains(out, "job=m.quiet ") {
+		t.Errorf("quiet job logged at Info:\n%s", out)
+	}
+	if !strings.Contains(out, "job=m.quietfail") {
+		t.Errorf("quiet job failure not logged:\n%s", out)
 	}
 }
 

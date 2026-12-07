@@ -131,7 +131,7 @@ func New(ctx context.Context, deps module.Deps, node *yaml.Node) (module.Module,
 func (m *Module) Name() string { return "reminders" }
 
 func (m *Module) Jobs() []sched.Job {
-	return []sched.Job{{Name: "reminders.dispatch", Every: checkEvery, AtStart: true, Run: m.Dispatch}}
+	return []sched.Job{{Name: "reminders.dispatch", Every: checkEvery, AtStart: true, Quiet: true, Run: m.Dispatch}}
 }
 
 var errNoPerson = errors.New("reminders are only kept for household members")

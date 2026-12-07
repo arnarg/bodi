@@ -20,6 +20,7 @@ type Job struct {
 	Every   time.Duration // run every interval
 	Daily   string        // "HH:MM", household timezone
 	AtStart bool          // also run once right away
+	Quiet   bool          // log successful runs at Debug: the job logs its own work
 	Run     func(ctx context.Context) error
 }
 
@@ -128,7 +129,11 @@ func (s *Scheduler) run(ctx context.Context, j Job) (err error) {
 				s.log().Error("sched: job failed", "job", j.Name, "err", err)
 			}
 		} else {
-			s.log().Info("sched: job done", "job", j.Name, "took", time.Since(start).Round(time.Millisecond))
+			lvl := slog.LevelInfo
+			if j.Quiet {
+				lvl = slog.LevelDebug
+			}
+			s.log().Log(ctx, lvl, "sched: job done", "job", j.Name, "took", time.Since(start).Round(time.Millisecond))
 		}
 		if s.State != nil {
 			b, _ := json.Marshal(out)
