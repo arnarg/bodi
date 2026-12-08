@@ -58,7 +58,8 @@
           pkgs = pkgsFor system;
         in
         {
-          default = pkgs.mkShellNoCC {
+          # mkShell, not mkShellNoCC: cgo needs a C compiler for `go test -race`.
+          default = pkgs.mkShell {
             packages = [
               pkgs.go
               pkgs.gomod2nix

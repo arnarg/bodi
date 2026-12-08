@@ -450,8 +450,9 @@ func (m *Module) add(ctx context.Context, env agent.Env, raw json.RawMessage) (s
 		}
 		return fmt.Sprintf("Added rule %d; it's in force now. Read it back in one line.\nRule: %s%s", id, text, wakesLine), nil
 	}
-	sent, err := m.notify(ctx, env.Conversation.ID, who.ID,
-		fmt.Sprintf("New rule for this chat (%d): %s%s\nReact 👍 to turn it on, 👎 to drop it.", id, text, wakesLine))
+	sent, err := m.notify(ctx, env.Conversation.ID, who.ID, module.Notice{
+		Text: fmt.Sprintf("New rule for this chat (%d): %s%s\nReact 👍 to turn it on, 👎 to drop it.", id, text, wakesLine),
+	})
 	if err != nil || sent.NoticeID == 0 {
 		if _, derr := m.q.DeleteRule(ctx, id); derr != nil {
 			m.log.Error("drop unconfirmable rule", "id", id, "err", derr)

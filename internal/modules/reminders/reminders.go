@@ -765,14 +765,8 @@ func (m *Module) fire(ctx context.Context, r remindersdb.Reminder, now time.Time
 	if err != nil {
 		return m.fail(ctx, r, err)
 	}
-	text := m.text(ctx, r, "", false)
-	if now.Sub(due) > lateAfter {
-		text += fmt.Sprintf("\n(late: this was due %s)", m.fmtTime(due, now))
-	}
-	if r.FollowUpTimes != 0 {
-		text += m.hint()
-	}
-	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, text)
+	n := m.reminderNotice(ctx, r, reminderMsg{hint: r.FollowUpTimes != 0, due: due, now: now})
+	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, n)
 	if err != nil {
 		if errors.Is(err, module.ErrNotAllowed) || now.Sub(due) > giveUpAfter {
 			return m.fail(ctx, r, err)

@@ -181,6 +181,34 @@ func (q *Queries) FiringByNotice(ctx context.Context, noticeID int64) (Firing, e
 	return i, err
 }
 
+const firingNotices = `-- name: FiringNotices :many
+SELECT notice_id FROM firing_messages WHERE firing_id = ? ORDER BY notice_id
+`
+
+// The notices sent for a firing, oldest first.
+func (q *Queries) FiringNotices(ctx context.Context, firingID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, firingNotices, firingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var notice_id int64
+		if err := rows.Scan(&notice_id); err != nil {
+			return nil, err
+		}
+		items = append(items, notice_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getReminder = `-- name: GetReminder :one
 SELECT id, person_id, conversation_id, profile, body, due_at, anchor_at, repeat_json, status, fired_count, last_fired_at, error, created_at, updated_at, follow_up_times, follow_up_after_s FROM reminders WHERE person_id = ? AND id = ?
 `

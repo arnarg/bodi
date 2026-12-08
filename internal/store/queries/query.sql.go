@@ -7,6 +7,7 @@ package queries
 
 import (
 	"context"
+	"strings"
 )
 
 const chatRunAnswered = `-- name: ChatRunAnswered :one
@@ -526,6 +527,69 @@ func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([
 			&i.Profile,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const noticeMessages = `-- name: NoticeMessages :many
+SELECT n.id, m.body, m.created_at FROM notices n
+JOIN messages m ON m.transport = n.transport AND m.conversation_id = n.conversation_id
+  AND m.sent_ts = n.sent_ts AND m.direction = 'out'
+WHERE n.transport = ?1 AND n.conversation_id = ?2
+  AND n.module = ?3 AND n.person_id = ?4
+  AND n.id IN (/*SLICE:ids*/?)
+ORDER BY n.id
+`
+
+type NoticeMessagesParams struct {
+	Transport      string
+	ConversationID string
+	Module         string
+	PersonID       int64
+	Ids            []int64
+}
+
+type NoticeMessagesRow struct {
+	ID        int64
+	Body      string
+	CreatedAt string
+}
+
+// What the bot sent as some of a module's notices to one person in one
+// conversation, oldest first. Ids from anywhere else match nothing.
+func (q *Queries) NoticeMessages(ctx context.Context, arg NoticeMessagesParams) ([]NoticeMessagesRow, error) {
+	query := noticeMessages
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Transport)
+	queryParams = append(queryParams, arg.ConversationID)
+	queryParams = append(queryParams, arg.Module)
+	queryParams = append(queryParams, arg.PersonID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeMessagesRow
+	for rows.Next() {
+		var i NoticeMessagesRow
+		if err := rows.Scan(&i.ID, &i.Body, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

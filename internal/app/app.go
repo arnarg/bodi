@@ -126,7 +126,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 	// The bot is created before the modules so their Post can refer to it;
 	// it's completed once the router exists.
 	a.Bot = &bot.Bot{Transport: a.Transport, Store: a.Store, BotName: cfg.BotName, Aliases: cfg.BotAliases, Location: cfg.Location(), Log: a.Log,
-		Transcriber: transcriber, TranscribeModel: cfg.LLM.Transcribe.Model,
+		Transcriber: transcriber, TranscribeModel: cfg.LLM.Transcribe.Model, NoticeModel: cfg.LLM.NoticeModel,
 		Runner: &agent.Runner{Model: a.LLM, Log: a.Log}, Prompters: map[string]module.Prompter{}, Reactors: map[string]module.ReactionHandler{},
 		Readers: map[string]module.ReadHandler{}, Triggerers: map[string]module.Triggerer{}}
 
@@ -151,8 +151,8 @@ func (a *App) init(ctx context.Context, opts Options) error {
 			Config: cfg, DB: a.DB, Store: a.Store, LLM: a.LLM, Location: cfg.Location(),
 			Log:  a.Log.With("module", name),
 			Post: func(ctx context.Context, text string) error { return a.Bot.Post(ctx, name, text) },
-			Notify: func(ctx context.Context, conv string, personID int64, text string) (module.Sent, error) {
-				return a.Bot.Notify(ctx, name, conv, personID, text)
+			Notify: func(ctx context.Context, conv string, personID int64, n module.Notice) (module.Sent, error) {
+				return a.Bot.Notify(ctx, name, conv, personID, n)
 			},
 		}
 		m, err := Factories[name](ctx, deps, &node)

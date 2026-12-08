@@ -73,8 +73,15 @@ where the person has written before, so a direct-chat reminder can only go
 to that person's own chat. The conversation id is taken from `agent.Env`,
 never from model input.
 
-- In a direct chat the message is `⏰ <text>`. In a group it is
-  `⏰ <name>: <text>`.
+- Messages are worded by the model in the bot's voice (the profile's
+  prompt), from what the module says they must carry, and start with
+  `⏰` (design §6.3, notices). E.g. `⏰ Morning! Time to bake that bread.`
+  Snoozes, follow-ups and the snooze confirmation show the model what
+  was already sent for that firing, and a follow-up says which nudge it
+  is (2 of at most 3), so the wording moves on instead of repeating.
+  Without a model, or when that fails, the plain text goes out: in a
+  direct chat `⏰ <text>`, in a group `⏰ <name>: <text>`. The examples
+  below are the plain forms.
 - The message goes into the message log like any bot reply, so the model
   sees it as context when the person answers "snooze 10 min". The prompt
   also lists reminders fired in the last 24 hours with their ids.
@@ -137,8 +144,10 @@ still open, so "make sure I do this one from now on", said in reply to a
 reminder, covers that one too. A new gap moves that firing's pending
 follow-up to the new gap from now.
 
-- Messages of reminders with follow-ups end with `👍 done · 😴 snooze 1h`.
-  Plain reminders look as before.
+- The reminder itself, when it has follow-ups, ends with
+  `(👍 when it's done, 😴 to snooze it for an hour)`, verbatim. Snoozed
+  resends and follow-ups leave it out (reactions to them still count).
+  Plain reminders have no hint.
 - A follow-up's count belongs to the firing. A snooze doesn't reset it:
   after the snoozed message, the remaining follow-ups go on from there.
 - A **first** follow-up that would land in `quiet_hours` waits until the
@@ -172,7 +181,7 @@ handled in code and never start a model run:
 | Reaction | Effect |
 |---|---|
 | 👍 ✅ ❤️ 👌 💪 (any skin tone) | done: no more follow-ups or snooze of this firing |
-| 😴 💤 ⏰ ⏳ | snooze for `snooze`; replies `💤 Snoozed until …` |
+| 😴 💤 ⏰ ⏳ | snooze for `snooze`; confirms in the bot's voice ("Alright, I'll remind you in an hour"; plain: `💤 Snoozed until …`) |
 | 👎 ❌ | dismiss: nothing more for this firing (stops nagging without saying it's done); the reminder itself stays |
 | taking back 👍 or 👎 | reopens the firing; a pending snooze or follow-up goes out as planned |
 

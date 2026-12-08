@@ -301,6 +301,24 @@ conversations" holds for scheduled messages too:
 
 Both write to the message log, so later runs see what was posted.
 
+**Notices in the bot's voice.** A module can't see profiles, so it can't
+write in the personality a profile's prompt gives the bot. A
+`module.Notice` therefore carries plain `Text` and, optionally, a
+`Phrase`: what to say, with every fact the message must carry ("Remind
+Arnar of: bake bread"). Core then makes one small model call
+(`llm.notice_model`, default the profile's model) with the profile's
+prompt, its house rules and the chat's last few messages, and sends
+`Prefix` + the answer + `Suffix`. A notice can name `Earlier` notices it
+follows on from (a reminder's earlier nudges); the model sees what they
+said however much was said in the chat since, so it builds on them
+instead of repeating itself. Only the module's own notices to the same
+person in the same conversation are shown. Prefix and suffix are verbatim: a
+marker emoji, how to react. When there's no model, or the call fails,
+takes more than 10 s, or answers something unusable (empty, `NO_REPLY`,
+too long), the plain `Text` goes out. Each call is an `agent_runs` row of
+kind `notice`. Notices sent from a tool, inside a run, leave `Phrase`
+empty: the run's own reply is already in the bot's voice.
+
 **Reactions to notices.** Core records each `Notifier` message as a
 *notice* (table `notices`: module, conversation, timestamp, person) and
 returns its id. A reaction to a notice is passed to that module's
@@ -312,9 +330,11 @@ returns its id. A reaction to a notice is passed to that module's
 
 Reactions to anything else never reach a module. Every reaction is still
 logged as context for the model, and none starts an agent run, so a
-reaction runs code, not the model. Reminders use this for 👍 done,
-😴 snooze and 👎 dismiss; a confirmation step for risky tools could use
-the same mechanism.
+reaction runs code, not the model. Handlers run one at a time, in
+arrival order, on a goroutine of their own rather than the receive path,
+since one may send a notice and phrasing it takes a model call.
+Reminders use this for 👍 done, 😴 snooze and 👎 dismiss; a confirmation
+step for risky tools could use the same mechanism.
 
 **Read receipts of notices.** Signal read receipts name only the sent
 timestamps, not the conversation. Core looks up the reader's notices

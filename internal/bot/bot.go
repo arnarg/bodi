@@ -49,7 +49,10 @@ type Bot struct {
 	// message.
 	Transcriber     llm.Transcriber
 	TranscribeModel string
-	BotName         string
+	// NoticeModel words module notices in a profile's voice (llm.notice_model);
+	// empty uses the profile's model.
+	NoticeModel string
+	BotName     string
 	// Aliases are other spellings of BotName that address the bot at the
 	// start of a voice message (config bot_aliases).
 	Aliases  []string
@@ -60,6 +63,7 @@ type Bot struct {
 	mu        sync.Mutex
 	ctx       context.Context
 	workers   map[string]*worker
+	notices   chan func() // reaction and read receipt handlers, in order; nil when not serving
 	wg        sync.WaitGroup
 	unrouted  map[string]bool   // conversations already logged as unrouted
 	strangers map[string]bool   // strangers already told we don't talk to them
@@ -91,6 +95,9 @@ type worker struct {
 func (b *Bot) Serve(ctx context.Context) error {
 	b.mu.Lock()
 	b.ctx = ctx
+	b.notices = make(chan func(), 64)
+	b.wg.Add(1)
+	go b.handleNotices(b.notices)
 	b.mu.Unlock()
 	err := b.Transport.Receive(ctx, b.Handle)
 	b.mu.Lock()
@@ -98,9 +105,34 @@ func (b *Bot) Serve(ctx context.Context) error {
 		close(w.queue)
 	}
 	b.workers = nil
+	close(b.notices)
+	b.notices = nil
 	b.mu.Unlock()
 	b.wg.Wait()
 	return err
+}
+
+// handleNotices runs module handlers for reactions and read receipts one
+// at a time, in arrival order, off the receive path: a handler may send a
+// message, and phrasing it takes a model call.
+func (b *Bot) handleNotices(q chan func()) {
+	defer b.wg.Done()
+	for f := range q {
+		f()
+	}
+}
+
+// onNotices runs f on the notice handler, or right away when the bot
+// isn't serving (tests call Handle directly).
+func (b *Bot) onNotices(f func()) {
+	b.mu.Lock()
+	q := b.notices
+	b.mu.Unlock()
+	if q == nil {
+		f()
+		return
+	}
+	q <- f
 }
 
 // Handle implements chat.Handler: resolve, route, log, enqueue.
@@ -111,7 +143,7 @@ func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
 	}
 	if m.Read != nil {
 		if known {
-			b.routeRead(ctx, m, person)
+			b.onNotices(func() { b.routeRead(ctx, m, person) })
 		}
 		return nil // receipts belong to no conversation and aren't logged
 	}
@@ -149,7 +181,7 @@ func (b *Bot) Handle(ctx context.Context, m chat.Message) error {
 		if !known {
 			return nil
 		}
-		b.routeReaction(ctx, p, m, person)
+		b.onNotices(func() { b.routeReaction(ctx, p, m, person) })
 		if p.TriggerReaction != "" && !m.Reaction.Removed && chat.BaseEmoji(m.Reaction.Emoji) == p.TriggerReaction {
 			// Resolved by the worker, after messages queued before it.
 			b.enqueue(m.Conversation, p, item{msg: m, logID: logID, person: person, known: true})
@@ -362,12 +394,13 @@ func (b *Bot) Post(ctx context.Context, moduleName, text string) error {
 	return errors.Join(errs...)
 }
 
-// Notify sends text to one conversation on behalf of a person, for
+// Notify sends a notice to one conversation on behalf of a person, for
 // module. It enforces module.Notifier's rules: the conversation must be
 // bound to a profile that uses the module, and the person must have
-// written there (so a direct chat is always the person's own). The
-// message is recorded as a notice, so reactions to it reach the module.
-func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, personID int64, text string) (module.Sent, error) {
+// written there (so a direct chat is always the person's own). A notice
+// with a Phrase is worded in the profile's voice first. The message is
+// recorded as a notice, so reactions to it reach the module.
+func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, personID int64, n module.Notice) (module.Sent, error) {
 	person, ok, err := b.Store.PersonByID(ctx, personID)
 	if err != nil {
 		return module.Sent{}, err
@@ -390,6 +423,7 @@ func (b *Bot) Notify(ctx context.Context, moduleName, conversationID string, per
 	if !spoke {
 		return module.Sent{}, fmt.Errorf("%s has never written in %s: %w", person.Name, conversationID, module.ErrNotAllowed)
 	}
+	text := b.noticeText(ctx, p, conv, person, moduleName, n)
 	ref, err := b.sendRef(ctx, p, conv, text, nil)
 	if err != nil {
 		return module.Sent{}, err

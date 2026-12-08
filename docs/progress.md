@@ -103,6 +103,17 @@
 | No key needed for a transcription API of its own | ✅ | With `llm.transcribe.base_url` set and its key variable empty, no Authorization header is sent; `bodi check` says "no API key". Through the chat API a missing key still disables transcription |
 | Tried against CrispASR with a Signal voice note (`audio/aac`) | ⏳ | Its built-in decoders may not read raw AAC on Linux; if not, transcode (ffmpeg) before upload |
 
+## 2026-12-08: notices in the bot's voice ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `module.Notice`: plain `Text`, and a `Phrase` core words in the profile's voice (`llm.notice_model`), with verbatim `Prefix`/`Suffix` | ✅ | Falls back to `Text` without a model, on errors, after 10 s, or for an empty/`NO_REPLY`/over-long answer. Logged as `agent_runs` kind `notice` |
+| Reminders: the reminder, snoozed resend, follow-ups and the 😴 confirmation are phrased; the reaction hint is only on the reminder itself | ✅ | Hint reads `(👍 when it's done, 😴 to snooze it for an hour)` |
+| `Notice.Earlier`: the model sees what a reminder's earlier messages said, however much chat came between; follow-ups say which nudge they are | ✅ | Only the module's own notices to the same person in the same conversation; the newest 15 |
+| Reaction and read receipt handlers run on their own goroutine, in order | ✅ | A phrased snooze confirmation no longer holds up receiving |
+| Phrasing against a real model | ⏳ | Check it keeps the reminder's wording and times, and the chat's language |
+| A firing whose follow-ups were turned on after it went off never shows the hint | ⏳ | The next firing has it; acceptable? |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

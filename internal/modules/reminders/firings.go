@@ -89,11 +89,11 @@ func (m *Module) OnReaction(ctx context.Context, rx module.Reaction) error {
 			return err
 		}
 		m.log.Info("reminder snoozed by reaction", "id", r.ID, "firing", f.ID, "until", utc(until))
-		text := "💤 Snoozed until " + m.fmtTime(until, now)
-		if name := m.groupName(ctx, r); name != "" {
-			text = "💤 " + name + ": snoozed until " + m.fmtTime(until, now)
+		n := m.snoozedNotice(ctx, r, until, now)
+		if n.Earlier, err = m.q.FiringNotices(ctx, f.ID); err != nil {
+			return err
 		}
-		sent, err := m.notify(ctx, r.ConversationID, r.PersonID, text)
+		sent, err := m.notify(ctx, r.ConversationID, r.PersonID, n)
 		if err != nil {
 			return fmt.Errorf("snoozed, but the confirmation wasn't sent: %w", err)
 		}
@@ -217,14 +217,17 @@ func (m *Module) resend(ctx context.Context, f remindersdb.Firing, now time.Time
 		kind = kindFollowUp
 	}
 	due, _ := time.Parse(tsLayout, deref(f.NextAt))
-	text := m.text(ctx, r, f.NextKind, isFollowUp && next == nil && m.followUpTimes(r) > 1)
-	if now.Sub(due) > lateAfter {
-		text += fmt.Sprintf("\n(late: this was due %s)", m.fmtTime(due, now))
+	firedAt, _ := time.Parse(tsLayout, f.FiredAt)
+	// No reaction hint: the reminder itself had it.
+	n := m.reminderNotice(ctx, r, reminderMsg{
+		kind: f.NextKind, last: isFollowUp && next == nil && m.followUpTimes(r) > 1,
+		nudge: count, of: m.followUpTimes(r),
+		due: due, firedAt: firedAt, now: now,
+	})
+	if n.Earlier, err = m.q.FiringNotices(ctx, f.ID); err != nil {
+		return err
 	}
-	if r.FollowUpTimes != 0 {
-		text += m.hint()
-	}
-	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, text)
+	sent, err := m.notify(ctx, r.ConversationID, r.PersonID, n)
 	if err != nil {
 		if errors.Is(err, module.ErrNotAllowed) || now.Sub(due) > giveUpAfter {
 			m.log.Warn("reminder resend failed; giving up", "id", r.ID, "firing", f.ID, "kind", f.NextKind, "err", err)
@@ -317,9 +320,85 @@ func (m *Module) link(ctx context.Context, q *remindersdb.Queries, sent module.S
 	return q.InsertFiringMessage(ctx, remindersdb.InsertFiringMessageParams{NoticeID: sent.NoticeID, FiringID: firingID})
 }
 
-// text is a reminder message: "⏰ <text>", or for a follow-up "⏰ Still to
-// do: <text>" ("Still to do (last nudge)" for the last of several). In a
-// group it names the person.
+// reminderMsg is one message of a firing.
+type reminderMsg struct {
+	kind    string // "" (the reminder going off), kindSnooze or kindFollowUp
+	last    bool   // the last of several follow-ups
+	nudge   int64  // which follow-up this is, counting from 1
+	of      int64  // how many follow-ups the firing gets at most
+	hint    bool   // end with how to react (only the reminder itself)
+	due     time.Time
+	firedAt time.Time // when the reminder went off (snoozes and follow-ups)
+	now     time.Time
+}
+
+// reminderNotice is a reminder, snoozed reminder or follow-up: phrased in
+// the bot's voice when core can, else the plain text.
+func (m *Module) reminderNotice(ctx context.Context, r remindersdb.Reminder, msg reminderMsg) module.Notice {
+	name := m.personName(ctx, r)
+	late := ""
+	if msg.now.Sub(msg.due) > lateAfter {
+		late = fmt.Sprintf("\n(late: this was due %s)", m.fmtTime(msg.due, msg.now))
+	}
+	suffix := ""
+	if msg.hint {
+		suffix = m.hint()
+	}
+	n := module.Notice{
+		Text:   m.text(ctx, r, msg.kind, msg.last) + late + suffix,
+		Prefix: "⏰ ",
+		Suffix: suffix,
+	}
+	what := fmt.Sprintf("%q", r.Body)
+	switch msg.kind {
+	case kindFollowUp:
+		n.Phrase = fmt.Sprintf("Nudge %s again about their reminder %s: it went off %s and they haven't said it's done.",
+			name, what, m.fmtTime(msg.firedAt, msg.now))
+		switch {
+		case msg.last:
+			n.Phrase += fmt.Sprintf(" This is your last nudge about it (%d of %d); say so.", msg.nudge, msg.of)
+		case msg.of > 1:
+			n.Phrase += fmt.Sprintf(" This is nudge %d of at most %d.", msg.nudge, msg.of)
+		}
+	case kindSnooze:
+		n.Phrase = fmt.Sprintf("%s snoozed their reminder %s and it's time now: remind them again.", name, what)
+	default:
+		n.Phrase = fmt.Sprintf("Remind %s of what they asked you to remind them of, in their words: %s.", name, what)
+		if rule, err := parseRepeat(r.RepeatJson); err == nil && rule != nil {
+			n.Phrase += " It repeats " + rule.String() + "."
+		}
+	}
+	if late != "" {
+		n.Phrase += fmt.Sprintf(" It was due %s; it's late because you were offline, so say it's late.", m.fmtTime(msg.due, msg.now))
+	}
+	return n
+}
+
+// snoozedNotice confirms a snooze by reaction.
+func (m *Module) snoozedNotice(ctx context.Context, r remindersdb.Reminder, until, now time.Time) module.Notice {
+	text := "💤 Snoozed until " + m.fmtTime(until, now)
+	if name := m.groupName(ctx, r); name != "" {
+		text = "💤 " + name + ": snoozed until " + m.fmtTime(until, now)
+	}
+	return module.Notice{
+		Text: text,
+		Phrase: fmt.Sprintf("%s reacted to snooze their reminder %q. Confirm briefly that you'll remind them again %s (%s).",
+			m.personName(ctx, r), r.Body, relative(until.Sub(now)), m.fmtTime(until, now)),
+	}
+}
+
+// personName is the reminder's owner, for the model.
+func (m *Module) personName(ctx context.Context, r remindersdb.Reminder) string {
+	if p, ok, _ := m.st.PersonByID(ctx, r.PersonID); ok {
+		return p.Name
+	}
+	return "the person"
+}
+
+// text is a reminder message in plain words, sent when it can't be
+// phrased: "⏰ <text>", or for a follow-up "⏰ Still to do: <text>" ("Still
+// to do (last nudge)" for the last of several). In a group it names the
+// person.
 func (m *Module) text(ctx context.Context, r remindersdb.Reminder, kind string, last bool) string {
 	name := m.groupName(ctx, r)
 	lastNote := ""
@@ -349,19 +428,19 @@ func (m *Module) groupName(ctx context.Context, r remindersdb.Reminder) string {
 	return ""
 }
 
-// hint ends messages of reminders with a follow-up.
-func (m *Module) hint() string { return "\n👍 done · 😴 snooze " + shortDuration(m.snooze) }
+// hint ends the first message of a reminder with follow-ups: how to stop
+// them. Snoozes and follow-ups leave it out; reactions to them work all
+// the same.
+func (m *Module) hint() string {
+	return "\n(👍 when it's done, 😴 to snooze it for " + spokenDuration(m.snooze) + ")"
+}
 
-func shortDuration(d time.Duration) string {
-	h, mins := int(d/time.Hour), int(d%time.Hour/time.Minute)
-	switch {
-	case h > 0 && mins > 0:
-		return fmt.Sprintf("%dh%dm", h, mins)
-	case h > 0:
-		return fmt.Sprintf("%dh", h)
-	default:
-		return fmt.Sprintf("%dm", mins)
+// spokenDuration is "an hour", "30 minutes", "1 hour 30 minutes".
+func spokenDuration(d time.Duration) string {
+	if d == time.Hour {
+		return "an hour"
 	}
+	return strings.TrimPrefix(relative(d), "in ")
 }
 
 // quietHours is a daily window in which follow-ups wait. from == to means
@@ -417,4 +496,16 @@ func (m *Module) tx(ctx context.Context, fn func(q *remindersdb.Queries) error) 
 		return err
 	}
 	return tx.Commit()
+}
+
+func shortDuration(d time.Duration) string {
+	h, mins := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	switch {
+	case h > 0 && mins > 0:
+		return fmt.Sprintf("%dh%dm", h, mins)
+	case h > 0:
+		return fmt.Sprintf("%dh", h)
+	default:
+		return fmt.Sprintf("%dm", mins)
+	}
 }

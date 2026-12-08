@@ -30,6 +30,7 @@ household:
 llm:
   base_url: https://openrouter.ai/api/v1
   model: "" # default chat model for profiles that don't set one
+  notice_model: "" # words reminders etc. in the profile's voice; default: the profile's model
   # Voice messages → text, once, with a transcription model
   # (/audio/transcriptions). Set base_url and api_key_env when the chat API
   # has no transcription models. With a base_url of its own the key is

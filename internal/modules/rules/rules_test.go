@@ -79,11 +79,11 @@ func newHarness(t *testing.T, section string) *harness {
 			{Text: "Offer to import recipe links.", Match: &config.RuleMatch{Spec: rulematch.Spec{LinkHosts: []string{"allrecipes.com"}}}},
 		},
 	}}}
-	notify := func(_ context.Context, conv string, person int64, text string) (module.Sent, error) {
+	notify := func(_ context.Context, conv string, person int64, n module.Notice) (module.Sent, error) {
 		if h.failing != nil {
 			return module.Sent{}, h.failing
 		}
-		h.notices = append(h.notices, notice{conv, person, text})
+		h.notices = append(h.notices, notice{conv, person, n.Text})
 		return module.Sent{NoticeID: int64(100 + len(h.notices))}, nil
 	}
 	mod, err := New(ctx, module.Deps{Config: cfg, DB: db, Store: st, Location: reykjavik, Log: slog.New(slog.DiscardHandler), Notify: notify}, &node)

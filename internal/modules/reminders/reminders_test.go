@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,8 +24,9 @@ import (
 type sent struct {
 	conv   string
 	person int64
-	text   string
+	text   string // the plain text (core sends it when phrasing isn't possible)
 	notice int64
+	n      module.Notice
 }
 
 type harness struct {
@@ -52,13 +54,13 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{now: at("2026-12-06 14:03")}
-	deps := module.Deps{DB: db, Store: st, Location: vienna, Log: slog.New(slog.DiscardHandler), Notify: func(_ context.Context, conv string, pid int64, text string) (module.Sent, error) {
+	deps := module.Deps{DB: db, Store: st, Location: vienna, Log: slog.New(slog.DiscardHandler), Notify: func(_ context.Context, conv string, pid int64, n module.Notice) (module.Sent, error) {
 		if h.fail != nil {
 			return module.Sent{}, h.fail
 		}
-		n := int64(len(h.sent) + 100)
-		h.sent = append(h.sent, sent{conv, pid, text, n})
-		return module.Sent{NoticeID: n}, nil
+		id := int64(len(h.sent) + 100)
+		h.sent = append(h.sent, sent{conv, pid, n.Text, id, n})
+		return module.Sent{NoticeID: id}, nil
 	}}
 	mod, err := New(ctx, deps, nil)
 	if err != nil {
@@ -287,6 +289,9 @@ func TestDeliveryFailures(t *testing.T) {
 	}
 }
 
+// hint ends the first message of a reminder with follow-ups.
+const hint = "\n(👍 when it's done, 😴 to snooze it for an hour)"
+
 func TestFollowUpOnce(t *testing.T) {
 	h := newHarness(t)
 	out := h.must(t, "add", `{"text":"stretch","at":"2026-12-06T15:00","follow_up":true}`)
@@ -297,7 +302,7 @@ func TestFollowUpOnce(t *testing.T) {
 	h.tick(t, "2026-12-06 15:59")
 	h.tick(t, "2026-12-06 16:00")
 	h.tick(t, "2026-12-06 18:00")
-	want := []string{"⏰ stretch\n👍 done · 😴 snooze 1h", "⏰ Still to do: stretch\n👍 done · 😴 snooze 1h"}
+	want := []string{"⏰ stretch" + hint, "⏰ Still to do: stretch"} // the hint only comes once
 	if got := h.texts(0); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("sent %q", got)
 	}
@@ -356,14 +361,14 @@ func TestSnoozeReactionKeepsTheSchedule(t *testing.T) {
 	}
 	h.tick(t, "2026-12-07 10:00") // the follow-up was replaced by the snooze
 	h.tick(t, "2026-12-07 10:05")
-	if got := h.texts(2); len(got) != 1 || got[0] != "⏰ vitamins\n👍 done · 😴 snooze 1h" {
+	if got := h.texts(2); len(got) != 1 || got[0] != "⏰ vitamins" {
 		t.Fatalf("sent %q", got)
 	}
 	// 👍 on the snoozed message counts for the firing: no follow-up at 11:05.
 	h.react(t, 2, "✅", false)
 	h.tick(t, "2026-12-07 12:00")
 	h.tick(t, "2026-12-08 09:00")
-	if got := h.texts(3); len(got) != 1 || got[0] != "⏰ vitamins\n👍 done · 😴 snooze 1h" {
+	if got := h.texts(3); len(got) != 1 || got[0] != "⏰ vitamins"+hint {
 		t.Fatalf("sent %q", got)
 	}
 }
@@ -412,7 +417,7 @@ func TestFollowUpTurnedOnAfterFiring(t *testing.T) {
 	}
 	h.tick(t, "2026-12-07 19:10")
 	h.tick(t, "2026-12-14 18:00")
-	want := []string{"⏰ water plants", "⏰ Still to do: water plants\n👍 done · 😴 snooze 1h", "⏰ water plants\n👍 done · 😴 snooze 1h"}
+	want := []string{"⏰ water plants", "⏰ Still to do: water plants", "⏰ water plants" + hint}
 	if got := h.texts(0); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("sent %q", got)
 	}
@@ -530,10 +535,10 @@ func TestRepeatedFollowUps(t *testing.T) {
 		h.tick(t, "2026-12-06 "+tm)
 	}
 	want := []string{
-		"⏰ take out the trash\n👍 done · 😴 snooze 1h",
-		"⏰ Still to do: take out the trash\n👍 done · 😴 snooze 1h",
-		"⏰ Still to do: take out the trash\n👍 done · 😴 snooze 1h",
-		"⏰ Still to do (last nudge): take out the trash\n👍 done · 😴 snooze 1h",
+		"⏰ take out the trash" + hint,
+		"⏰ Still to do: take out the trash",
+		"⏰ Still to do: take out the trash",
+		"⏰ Still to do (last nudge): take out the trash",
 	}
 	if got := h.texts(0); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("sent %q", got)
@@ -695,5 +700,41 @@ func TestToolSchemasAreJSON(t *testing.T) {
 		if err := json.Unmarshal(tl.Parameters, &v); err != nil || len(v.Properties) == 0 {
 			t.Errorf("%s: %v\n%s", tl.Name, err, tl.Parameters)
 		}
+	}
+}
+
+func TestNoticesAskToBePhrased(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, "add", `{"text":"bake bread","at":"2026-12-07T09:00","follow_up_after":"30m","follow_up_times":2}`)
+	h.tick(t, "2026-12-07 09:00")
+	h.react(t, 0, "😴", false)
+	h.tick(t, "2026-12-07 10:00")
+	h.tick(t, "2026-12-07 10:30")
+	h.tick(t, "2026-12-07 11:00")
+	if len(h.sent) != 5 {
+		t.Fatalf("sent %q", h.texts(0))
+	}
+	want := []struct {
+		phrase, prefix, suffix string
+		earlier                []int64 // the firing's messages so far
+	}{
+		{`Remind Arnar of what they asked you to remind them of, in their words: "bake bread".`, "⏰ ", hint, nil},
+		{`Arnar reacted to snooze their reminder "bake bread". Confirm briefly that you'll remind them again in 1 hour (today 10:00).`, "", "", []int64{100}},
+		{`Arnar snoozed their reminder "bake bread" and it's time now: remind them again.`, "⏰ ", "", []int64{100, 101}},
+		{`Nudge Arnar again about their reminder "bake bread": it went off today 09:00 and they haven't said it's done. This is nudge 1 of at most 2.`, "⏰ ", "", []int64{100, 101, 102}},
+		{`Nudge Arnar again about their reminder "bake bread": it went off today 09:00 and they haven't said it's done. This is your last nudge about it (2 of 2); say so.`, "⏰ ", "", []int64{100, 101, 102, 103}},
+	}
+	for i, w := range want {
+		n := h.sent[i].n
+		if n.Phrase != w.phrase || n.Prefix != w.prefix || n.Suffix != w.suffix || !slices.Equal(n.Earlier, w.earlier) {
+			t.Errorf("notice %d = %+v", i, n)
+		}
+	}
+	// A late reminder says so.
+	h.must(t, "add", `{"text":"water","at":"2026-12-07T12:00"}`)
+	h.tick(t, "2026-12-07 12:30")
+	if n := h.sent[5].n; !strings.HasSuffix(n.Phrase, "It was due today 12:00; it's late because you were offline, so say it's late.") ||
+		!strings.Contains(n.Text, "(late: this was due today 12:00)") {
+		t.Fatalf("late notice = %+v", n)
 	}
 }

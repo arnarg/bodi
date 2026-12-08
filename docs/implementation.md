@@ -69,7 +69,10 @@ core packages, never each other.
    - resolve the sender to a `domain.Person` by ACI, then number (or by
      name on the console);
    - a read receipt from a known person goes to `routeRead` (notices with
-     those timestamps → the module's `ReadHandler`) and stops there;
+     those timestamps → the module's `ReadHandler`) and stops there.
+     `routeRead` and `routeReaction` run on the notice goroutine
+     (`handleNotices`, in arrival order), not here: a handler may send a
+     phrased notice, which takes a model call;
    - `Router.Route` returns the profile; no profile means ignore (logged
      once);
    - strangers get one refusal in a DM and are never triggers;
@@ -232,7 +235,9 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 3. Optionally implement `Prompter` (context for profiles using the
    module) and `Checker` (for `bodi check`). Return `Jobs()` named
    `<name>.<job>`. Post to the module's groups with `deps.Post`, or to
-   one person's conversation with `deps.Notify` (design §6.3). To act on
+   one person's conversation with `deps.Notify` (design §6.3); give the
+   notice a `Phrase` when it's sent from a job or a reaction, so core
+   words it in the profile's voice. To act on
    reactions to what `Notify` sent, keep the returned `NoticeID` and
    implement `ReactionHandler`. To wake the bot for messages nobody
    addressed to it, implement `Triggerer` (keep it to a cache lookup).

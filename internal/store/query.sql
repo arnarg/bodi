@@ -121,3 +121,14 @@ SELECT * FROM notices WHERE transport = ? AND conversation_id = ? AND sent_ts = 
 -- A person's notices sent at a timestamp (read receipts carry only that).
 -- name: NoticesBySentTS :many
 SELECT * FROM notices WHERE transport = ? AND sent_ts = ? AND person_id = ?;
+
+-- What the bot sent as some of a module's notices to one person in one
+-- conversation, oldest first. Ids from anywhere else match nothing.
+-- name: NoticeMessages :many
+SELECT n.id, m.body, m.created_at FROM notices n
+JOIN messages m ON m.transport = n.transport AND m.conversation_id = n.conversation_id
+  AND m.sent_ts = n.sent_ts AND m.direction = 'out'
+WHERE n.transport = sqlc.arg(transport) AND n.conversation_id = sqlc.arg(conversation_id)
+  AND n.module = sqlc.arg(module) AND n.person_id = sqlc.arg(person_id)
+  AND n.id IN (sqlc.slice(ids))
+ORDER BY n.id;

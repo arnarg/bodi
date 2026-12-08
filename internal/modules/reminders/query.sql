@@ -127,3 +127,7 @@ SELECT EXISTS (
   JOIN reminders r ON r.id = f.reminder_id
   WHERE r.person_id = ? AND fm.read_at >= ?
 ) AS sends;
+
+-- The notices sent for a firing, oldest first.
+-- name: FiringNotices :many
+SELECT notice_id FROM firing_messages WHERE firing_id = ? ORDER BY notice_id;

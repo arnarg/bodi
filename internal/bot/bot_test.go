@@ -210,13 +210,13 @@ func TestNotifyOnlyWhereAllowed(t *testing.T) {
 	dm := chat.DirectConversation("u-arnar")
 
 	// Arnar has never written in the chat: refused.
-	if _, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "hi"); !errors.Is(err, module.ErrNotAllowed) {
+	if _, err := b.Notify(ctx, "x", dm.ID, arnar.ID, module.Notice{Text: "hi"}); !errors.Is(err, module.ErrNotAllowed) {
 		t.Fatalf("err = %v", err)
 	}
 	if err := b.Handle(ctx, msg(dm, "u-arnar", 1, "hello", false)); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ hi")
+	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, module.Notice{Text: "⏰ hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestNotifyOnlyWhereAllowed(t *testing.T) {
 		"unknown person":                       {"x", dm.ID, 999},
 		"malformed conversation":               {"x", "u-arnar", arnar.ID},
 	} {
-		if _, err := b.Notify(ctx, args.mod, args.conv, args.person, "x"); !errors.Is(err, module.ErrNotAllowed) {
+		if _, err := b.Notify(ctx, args.mod, args.conv, args.person, module.Notice{Text: "x"}); !errors.Is(err, module.ErrNotAllowed) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -277,7 +277,7 @@ func TestReactionsReachOnlyTheNoticeModule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sent, err := b.Notify(ctx, "x", g.ID, arnar.ID, "⏰ Arnar: bins")
+	sent, err := b.Notify(ctx, "x", g.ID, arnar.ID, module.Notice{Text: "⏰ Arnar: bins"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestReadReceiptsReachOnlyTheNoticeModule(t *testing.T) {
 	if err := b.Handle(ctx, msg(chat.DirectConversation("u-ally"), "u-ally", 2, "hi", false)); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, "⏰ bins") // ts 1001
+	sent, err := b.Notify(ctx, "x", dm.ID, arnar.ID, module.Notice{Text: "⏰ bins"}) // ts 1001
 	if err != nil {
 		t.Fatal(err)
 	}

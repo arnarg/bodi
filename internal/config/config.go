@@ -73,6 +73,10 @@ type LLM struct {
 	// Model is the default chat model for profiles that don't set one
 	// (OpenRouter ids are "vendor/model").
 	Model string `yaml:"model"`
+	// NoticeModel words module notices (a reminder going off, a snooze
+	// confirmed) in the voice of the conversation's profile. Default: the
+	// profile's model. A small, fast model is enough.
+	NoticeModel string `yaml:"notice_model"`
 	// Transcribe turns voice messages into text for the chat model.
 	Transcribe Transcribe `yaml:"transcribe"`
 }

@@ -75,13 +75,36 @@ type Check struct {
 // can't address arbitrary chats.
 type Poster func(ctx context.Context, text string) error
 
-// Notifier sends text to one conversation, unprompted, on behalf of a
-// person (e.g. a reminder they set). Core only delivers when the
+// Notifier sends a notice to one conversation, unprompted, on behalf of
+// a person (e.g. a reminder they set). Core only delivers when the
 // conversation is bound to a profile that allows one of the module's tools
 // and the person has written there before; otherwise it returns an error
 // wrapping ErrNotAllowed. Modules should only pass conversation ids they
 // got from agent.Env, never from model input.
-type Notifier func(ctx context.Context, conversationID string, personID int64, text string) (Sent, error)
+type Notifier func(ctx context.Context, conversationID string, personID int64, n Notice) (Sent, error)
+
+// Notice is what a Notifier sends. With only Text it goes out as is. With
+// Phrase, core asks the model to word it in the voice of the
+// conversation's profile (its prompt is the bot's personality) and sends
+// Prefix + that + Suffix; Text is the fallback when there's no model or
+// the call fails or is slow. Phrasing takes a model call, so a notice sent
+// from a tool, inside a run, should leave Phrase empty.
+type Notice struct {
+	Text string
+	// Phrase is what to say, for the model: every fact the message must
+	// carry (names, times, the person's own wording), and nothing about
+	// how to react to it, which belongs in Suffix.
+	Phrase string
+	// Prefix and Suffix wrap a phrased message verbatim: a marker emoji, a
+	// note that must not be reworded. Text carries its own.
+	Prefix, Suffix string
+	// Earlier are the ids (Sent.NoticeID) of notices this one follows on
+	// from, e.g. a reminder and its earlier nudges. The model sees what
+	// they said, however much was said in the chat since, so it can build
+	// on them instead of repeating itself. Only the module's own notices
+	// to the same person in the same conversation are shown.
+	Earlier []int64
+}
 
 // Sent identifies a message a Notifier sent. Reactions to it reach the
 // module's ReactionHandler with the same NoticeID. NoticeID is 0 if the

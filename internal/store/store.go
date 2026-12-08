@@ -405,6 +405,34 @@ func (s *Store) NoticesBySentTS(ctx context.Context, transport string, personID,
 	return out, nil
 }
 
+// SentNotice is what the bot sent as a notice, and when.
+type SentNotice struct {
+	ID   int64
+	Body string
+	At   time.Time
+}
+
+// NoticeMessages returns what was sent as the notices with the given ids,
+// oldest first, but only those a module sent to one person in one
+// conversation: a module can't read back anything else.
+func (s *Store) NoticeMessages(ctx context.Context, transport, conversationID, module string, personID int64, ids []int64) ([]SentNotice, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.NoticeMessages(ctx, queries.NoticeMessagesParams{
+		Transport: transport, ConversationID: conversationID, Module: module, PersonID: personID, Ids: ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SentNotice, len(rows))
+	for i, r := range rows {
+		at, _ := time.Parse(time.RFC3339, r.CreatedAt)
+		out[i] = SentNotice{ID: r.ID, Body: r.Body, At: at}
+	}
+	return out, nil
+}
+
 func toLogged(r queries.Message) LoggedMessage {
 	var att []chat.Attachment
 	_ = json.Unmarshal([]byte(r.AttachmentsJson), &att) // written by RecordMessage; '[]' when none
