@@ -397,7 +397,10 @@ The system prompt has three parts:
 
 The model API is OpenAI-compatible Chat Completions (OpenRouter by
 default), or the Responses API with `llm.api: responses`, used
-statelessly (`store: false`, the whole conversation every call). Tool names go on the wire as `module__tool`, because function
+statelessly (`store: false`, the whole conversation every call). A
+reasoning model's reasoning (encrypted Responses items, or OpenRouter's
+`reasoning_details`) goes back with its turn on the run's later steps and
+is kept in the run's transcript. Tool names go on the wire as `module__tool`, because function
 names can't contain dots.
 
 ---

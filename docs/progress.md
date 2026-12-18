@@ -120,7 +120,7 @@
 |---|---|---|
 | `llm.api: chat_completions \| responses` (default `chat_completions`) | ✅ | One switch for every chat model (profiles, notices, memory consolidation, meals classification); transcription keeps its own endpoint. `bodi check` shows the API and URL |
 | Responses used statelessly | ✅ | `store: false` and the whole conversation each call; assistant text and tool calls become separate `message`/`function_call` items, tool results `function_call_output`. Function tools sent with `strict: false`. An empty or `incomplete` answer is `ErrEmptyResponse` with the reason |
-| Reasoning items carried between tool steps | ⏳ | Not kept: `llm.Message` has nowhere to hold them, so reasoning models re-think each step. Would need `include: reasoning.encrypted_content` |
+| Reasoning carried between tool steps and kept in `agent_runs` transcripts | ✅ | `llm.Message.Reasoning`: Responses reasoning items (`include: reasoning.encrypted_content`) or OpenRouter's Chat Completions `reasoning_details`, sent back verbatim on the following steps of the run, only to the API that produced them. `Text` (summary or reasoning text) is for transcripts only. Not carried into later runs: the history is rebuilt from the message log |
 | Tried against a real Responses endpoint (OpenAI, OpenRouter) | ⏳ | |
 
 ## Next

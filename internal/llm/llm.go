@@ -38,9 +38,26 @@ type Message struct {
 	Content    string     `json:"content"`
 	ToolCallID string     `json:"tool_call_id,omitempty"` // RoleTool
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // RoleAssistant
+	// Reasoning is what a reasoning model thought before this RoleAssistant
+	// turn; sent back on later calls so the model carries on from it.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
 	// Images go with a RoleUser message's text (needs a vision model).
 	// Never serialized: transcripts stored in the database stay small.
 	Images []Image `json:"-"`
+}
+
+// Reasoning is a reasoning model's thinking for one assistant turn, kept
+// as the provider returned it: often encrypted, and only meaningful to the
+// same API (and model) that produced it.
+type Reasoning struct {
+	API API `json:"api"` // the format of Details
+	// Text is the readable reasoning or its summary, when the provider
+	// returns one. Only for logs and transcripts; never sent back.
+	Text string `json:"text,omitempty"`
+	// Details are sent back verbatim: the Responses API's reasoning items
+	// (with encrypted_content), or OpenRouter's reasoning_details on Chat
+	// Completions.
+	Details []json.RawMessage `json:"details,omitempty"`
 }
 
 // Image is an inline image.
@@ -72,6 +89,7 @@ type Usage struct {
 type Response struct {
 	Content   string
 	ToolCalls []ToolCall
+	Reasoning *Reasoning // nil when the model returned none
 	Usage     Usage
 }
 
@@ -148,6 +166,7 @@ func (m *OpenAI) completeChat(ctx context.Context, model string, msgs []Message,
 	}
 	choice := resp.Choices[0]
 	out.Content = choice.Message.Content
+	out.Reasoning = chatReasoning(choice.Message)
 	for _, tc := range choice.Message.ToolCalls {
 		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 	}
@@ -179,6 +198,23 @@ func (m *OpenAI) completeJSONChat(ctx context.Context, model string, msgs []Mess
 
 func usage(resp *openai.ChatCompletion) Usage {
 	return Usage{TokensIn: int(resp.Usage.PromptTokens), TokensOut: int(resp.Usage.CompletionTokens)}
+}
+
+// chatReasoning reads the reasoning fields OpenRouter adds to a Chat
+// Completions message: reasoning (text) and reasoning_details (what has to
+// go back for the model to continue its reasoning).
+func chatReasoning(msg openai.ChatCompletionMessage) *Reasoning {
+	r := &Reasoning{API: APIChatCompletions}
+	if f, ok := msg.JSON.ExtraFields["reasoning"]; ok {
+		_ = json.Unmarshal([]byte(f.Raw()), &r.Text)
+	}
+	if f, ok := msg.JSON.ExtraFields["reasoning_details"]; ok {
+		_ = json.Unmarshal([]byte(f.Raw()), &r.Details)
+	}
+	if r.Text == "" && len(r.Details) == 0 {
+		return nil
+	}
+	return r
 }
 
 func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
@@ -213,6 +249,9 @@ func toOpenAIMessages(msgs []Message) []openai.ChatCompletionMessageParamUnion {
 						},
 					},
 				})
+			}
+			if r := m.Reasoning; r != nil && r.API == APIChatCompletions && len(r.Details) > 0 {
+				a.SetExtraFields(map[string]any{"reasoning_details": r.Details})
 			}
 			out = append(out, openai.ChatCompletionMessageParamUnion{OfAssistant: &a})
 		}

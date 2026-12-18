@@ -78,7 +78,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 		res.Steps = step
 		res.Usage.TokensIn += resp.Usage.TokensIn
 		res.Usage.TokensOut += resp.Usage.TokensOut
-		msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Content: resp.Content, ToolCalls: resp.ToolCalls})
+		msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Content: resp.Content, ToolCalls: resp.ToolCalls, Reasoning: resp.Reasoning})
 		if len(resp.ToolCalls) == 0 || tools == nil {
 			res.Reply = resp.Content
 			break

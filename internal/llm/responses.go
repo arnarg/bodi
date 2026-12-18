@@ -5,21 +5,27 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 )
 
 // The Responses API is used statelessly: every call carries the whole
 // conversation (as with Chat Completions) and asks the provider not to
-// store it, so nothing depends on previous_response_id.
+// store it, so nothing depends on previous_response_id. Reasoning comes
+// back encrypted and goes back in with the turn it belongs to.
+
+var reasoningInclude = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
 
 func (m *OpenAI) completeResponses(ctx context.Context, model string, msgs []Message, tools []ToolSchema) (*Response, error) {
 	params := responses.ResponseNewParams{
-		Model: shared.ResponsesModel(model),
-		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: toResponsesInput(msgs)},
-		Store: openai.Bool(false),
+		Model:   shared.ResponsesModel(model),
+		Input:   responses.ResponseNewParamsInputUnion{OfInputItemList: toResponsesInput(msgs)},
+		Store:   openai.Bool(false),
+		Include: reasoningInclude,
 	}
 	if len(tools) > 0 {
 		params.Tools = toResponsesTools(tools)
@@ -28,7 +34,7 @@ func (m *OpenAI) completeResponses(ctx context.Context, model string, msgs []Mes
 	if err != nil {
 		return nil, apiError(err)
 	}
-	out := &Response{Content: resp.OutputText(), Usage: responsesUsage(resp)}
+	out := &Response{Content: resp.OutputText(), Usage: responsesUsage(resp), Reasoning: responsesReasoning(resp)}
 	for _, item := range resp.Output {
 		if item.Type == "function_call" {
 			fc := item.AsFunctionCall()
@@ -75,6 +81,38 @@ func responsesEmpty(resp *responses.Response) error {
 	return ErrEmptyResponse
 }
 
+// responsesReasoning keeps a response's reasoning items as returned, with
+// their summaries (or reasoning text) as Text.
+func responsesReasoning(resp *responses.Response) *Reasoning {
+	var r *Reasoning
+	for _, item := range resp.Output {
+		if item.Type != "reasoning" {
+			continue
+		}
+		if r == nil {
+			r = &Reasoning{API: APIResponses}
+		}
+		r.Details = append(r.Details, json.RawMessage(item.RawJSON()))
+		ri := item.AsReasoning()
+		var texts []string
+		for _, s := range ri.Summary {
+			texts = append(texts, s.Text)
+		}
+		if len(texts) == 0 {
+			for _, c := range ri.Content {
+				texts = append(texts, c.Text)
+			}
+		}
+		if t := strings.TrimSpace(strings.Join(texts, "\n\n")); t != "" {
+			if r.Text != "" {
+				r.Text += "\n\n"
+			}
+			r.Text += t
+		}
+	}
+	return r
+}
+
 func responsesUsage(resp *responses.Response) Usage {
 	return Usage{TokensIn: int(resp.Usage.InputTokens), TokensOut: int(resp.Usage.OutputTokens)}
 }
@@ -103,7 +141,14 @@ func toResponsesInput(msgs []Message) responses.ResponseInputParam {
 			item.OfFunctionCallOutput.CallID = openai.String(m.ToolCallID)
 			out = append(out, item)
 		case RoleAssistant:
-			// Text and tool calls are separate items here.
+			// Reasoning, text and tool calls are separate items here, in
+			// the order the model produced them.
+			if r := m.Reasoning; r != nil && r.API == APIResponses {
+				for _, d := range r.Details {
+					item := param.Override[responses.ResponseReasoningItemParam](d)
+					out = append(out, responses.ResponseInputItemUnionParam{OfReasoning: &item})
+				}
+			}
 			if m.Content != "" {
 				out = append(out, responses.ResponseInputItemParamOfMessage(m.Content, responses.EasyInputMessageRoleAssistant))
 			}

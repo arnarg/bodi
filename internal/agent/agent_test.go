@@ -128,6 +128,25 @@ func TestRunLastStepHasNoTools(t *testing.T) {
 	}
 }
 
+func TestRunCarriesReasoning(t *testing.T) {
+	thought := &llm.Reasoning{API: llm.APIResponses, Text: "search first", Details: []json.RawMessage{json.RawMessage(`{"type":"reasoning","id":"r1"}`)}}
+	m := &fake.Model{Responses: []*llm.Response{
+		{Reasoning: thought, ToolCalls: []llm.ToolCall{{ID: "x", Name: "meals__search", Arguments: `{"query":"a"}`}}},
+		{Content: "done"},
+	}}
+	ts, _ := registry(t, new([]string)).Select([]string{"meals.search"})
+	res, err := (&Runner{Model: m}).Run(context.Background(), Request{Tools: ts, MaxSteps: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := m.Calls[1].Messages[1]; sent.Role != llm.RoleAssistant || sent.Reasoning != thought {
+		t.Errorf("second call got %+v", sent)
+	}
+	if res.Transcript[0].Reasoning != thought {
+		t.Errorf("transcript lost the reasoning: %+v", res.Transcript[0])
+	}
+}
+
 func TestRunWithoutModel(t *testing.T) {
 	if _, err := (&Runner{}).Run(context.Background(), Request{}); err != ErrNoModel {
 		t.Fatalf("err = %v", err)
