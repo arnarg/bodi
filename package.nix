@@ -4,7 +4,7 @@
 }:
 buildGoApplication {
   pname = "bodi";
-  version = "0.15.0";
+  version = "0.15.1";
 
   src = lib.fileset.toSource {
     root = ./.;

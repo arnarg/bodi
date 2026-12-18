@@ -184,3 +184,47 @@ func TestPhrasingSeesEarlierNoticesHoweverMuchWasSaidSince(t *testing.T) {
 		t.Fatalf("the last nudge is shown %d times:\n%s", c, system)
 	}
 }
+
+// A repeating reminder's next occurrence has no earlier notices, but the
+// chat still shows the last one: the model must see it's dated and done,
+// not a message still waiting on an answer.
+func TestPhrasingSeesTimesAndReactions(t *testing.T) {
+	ctx := context.Background()
+	tr := &scripted{}
+	var system string
+	model := &fake.Model{Func: func(_ string, msgs []llm.Message, _ []llm.ToolSchema) (*llm.Response, error) {
+		system = msgs[0].Content
+		return &llm.Response{Content: "Medicine time for Findus."}, nil
+	}}
+	b := newBot(t, tr, model, config.Profile{Name: "family", Conversations: []string{"group:g1"}, Tools: []string{"x.*"}})
+	g := chat.GroupConversation("g1")
+	arnar, _, _ := b.Store.PersonByName(ctx, "Arnar")
+	if err := b.Handle(ctx, msg(g, "u-arnar", 1, "hi", false)); err != nil {
+		t.Fatal(err)
+	}
+	n := module.Notice{Text: "⏰ Arnar: Findus medicine", Phrase: "Remind Arnar of: Findus medicine.", Prefix: "⏰ "}
+	if _, err := b.Notify(ctx, "x", g.ID, arnar.ID, n); err != nil { // ts 1001
+		t.Fatal(err)
+	}
+	rx := msg(g, "u-arnar", 2, "", false)
+	rx.Reaction = &chat.Reaction{Emoji: "👍", Target: chat.MessageRef{AuthorID: "bot", Timestamp: 1001}}
+	tr.msgs = []chat.Message{rx}
+	if err := b.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Notify(ctx, "x", g.ID, arnar.ID, n); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`You: ⏰ Medicine time for Findus.`,
+		`[Arnar reacted 👍 to your message "⏰ Medicine time for Findus."]`,
+		"If nothing is listed, this is the first message about it this time",
+	} {
+		if !strings.Contains(system, want) {
+			t.Errorf("system prompt lacks %q:\n%s", want, system)
+		}
+	}
+	if strings.Contains(system, "What you already sent about this") {
+		t.Errorf("a fresh notice lists earlier ones:\n%s", system)
+	}
+}

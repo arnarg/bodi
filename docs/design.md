@@ -312,7 +312,11 @@ prompt, its house rules and the chat's last few messages, and sends
 follows on from (a reminder's earlier nudges); the model sees what they
 said however much was said in the chat since, so it builds on them
 instead of repeating itself. Only the module's own notices to the same
-person in the same conversation are shown. Prefix and suffix are verbatim: a
+person in the same conversation are shown. The chat's last messages are
+dated and include reactions, and a notice with no `Earlier` is told it's
+the first about this time: otherwise yesterday's reminder of a repeating
+one, 👍'd and done, read as unanswered and today's came out as a nudge.
+Prefix and suffix are verbatim: a
 marker emoji, how to react. When there's no model, or the call fails,
 takes more than 10 s, or answers something unusable (empty, `NO_REPLY`,
 too long), the plain `Text` goes out. Each call is an `agent_runs` row of

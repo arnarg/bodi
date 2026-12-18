@@ -123,21 +123,38 @@ func (b *Bot) phraseSystem(ctx context.Context, p *profile.Profile, conv chat.Co
 	}
 	sb.WriteString(`
 ## Task
-You're sending a message on your own, not answering one. The next message says what it must tell. Write that message as you'd send it in this chat: in your own voice and in the chat's language, one or two short sentences, plain text. Keep every fact it gives (names, times, the person's own wording of a reminder) and add none. Don't say how to react to it; that's added for you. Don't repeat the wording of what you already sent about this or of your latest messages: if you've brought it up before, follow on from that. Reply with only the message.`)
+You're sending a message on your own, not answering one. The next message says what it must tell. Write that message as you'd send it in this chat: in your own voice and in the chat's language, one or two short sentences, plain text. Keep every fact it gives (names, times, the person's own wording of a reminder) and add none. Don't say how to react to it; that's added for you. Don't repeat the wording of what you already sent about this or of your latest messages. If you've already sent something about this (listed above), follow on from that. If nothing is listed, this is the first message about it this time: a message in the chat about the same thing was about an earlier time (a reminder that repeats, say), so don't word this as a nudge, a follow-up or a "still". Reply with only the message.`)
 	return sb.String()
 }
 
-// recentLines is the chat's latest messages as "Name: text" lines,
+// recentLines is the chat's latest messages as "when Name: text" lines,
 // leaving out the earlier notices, which are listed on their own.
+// Reactions are kept, so the model sees what was already dealt with (a
+// 👍 to yesterday's reminder), and times, so it can tell yesterday from
+// a minute ago.
 func (b *Bot) recentLines(ctx context.Context, conv chat.Conversation, earlier []store.SentNotice) string {
 	logged, err := b.Store.RecentMessages(ctx, b.Transport.Name(), conv.ID, math.MaxInt64, phraseContext)
 	if err != nil {
 		b.log().Warn("recent messages for a notice", "conversation", conv.ID, "err", err)
 		return ""
 	}
+	byTS := make(map[int64]store.LoggedMessage, len(logged))
+	for _, m := range logged {
+		byTS[m.SentTS] = m
+	}
 	var sb strings.Builder
 	for _, m := range logged {
+		when := b.fmtWhen(time.UnixMilli(m.SentTS))
 		if m.Kind == "reaction" {
+			verb := "reacted " + m.Reaction + " to"
+			if m.Removed {
+				verb = "removed their " + m.Reaction + " reaction from"
+			}
+			target := "an earlier message"
+			if t, ok := byTS[m.TargetTS]; ok {
+				target = fmt.Sprintf("%s %q", whose(t), truncate(oneLine(describeBody(t)), 80))
+			}
+			fmt.Fprintf(&sb, "  - %s [%s %s %s]\n", when, firstNonEmpty(m.AuthorName, "someone"), verb, target)
 			continue
 		}
 		body := strings.TrimSpace(describeBody(m))
@@ -148,7 +165,7 @@ func (b *Bot) recentLines(ctx context.Context, conv chat.Conversation, earlier [
 		if m.Outgoing {
 			who = "You"
 		}
-		fmt.Fprintf(&sb, "  - %s: %s\n", who, oneLine(body))
+		fmt.Fprintf(&sb, "  - %s %s: %s\n", when, who, oneLine(body))
 	}
 	return sb.String()
 }
