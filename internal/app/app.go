@@ -104,7 +104,7 @@ func (a *App) init(ctx context.Context, opts Options) error {
 		if key, err := config.LLMAPIKey(); err != nil {
 			a.Log.Warn("LLM disabled", "reason", err)
 		} else {
-			a.LLM = llm.NewOpenAI(cfg.LLM.BaseURL, key)
+			a.LLM = llm.NewOpenAI(cfg.LLM.BaseURL, key, llm.API(cfg.LLM.API))
 		}
 	}
 	transcriber := a.transcriber(opts)

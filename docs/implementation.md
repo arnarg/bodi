@@ -24,7 +24,7 @@ internal/
   store/ (+ queries/)          core persistence: persons, household_settings, messages, agent_runs, sync_state
   database/ (+ migrations/)    open SQLite, goose per migration set (core: goose_db_version)
   domain/                      household vocabulary: Person, Role, DietLabel, Allergen, AgeConstraint, MealType
-  llm/ (+ fake/)               OpenAI-compatible Chat Completions adapter; scripted fake for tests
+  llm/ (+ fake/)               OpenAI-compatible adapter (Chat Completions or Responses API); scripted fake for tests
   modules/
     people/                    read-only household tools
     memory/ (+ memorydb/, migrations/)  person and household memories, nightly consolidation job
@@ -172,7 +172,7 @@ model it (FTS5 in `mealstore/mirror.go`).
 See [`../bodi.example.yaml`](../bodi.example.yaml).
 
 - **Core sections:** `data_dir`, `listen_addr`, `timezone`, `bot_name`,
-  `bot_aliases`, `household`, `llm` (`base_url`, `model`, `transcribe`), `chat`,
+  `bot_aliases`, `household`, `llm` (`base_url`, `api`, `model`, `transcribe`), `chat`,
   `signal`, `profiles`.
 - **Module sections:** `modules.<name>`, decoded by the module with unknown
   keys rejected.

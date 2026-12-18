@@ -26,7 +26,7 @@ type Transcription struct {
 // LocalAI, …); otherwise it's sent as base64 JSON (OpenRouter). An empty
 // apiKey sends no Authorization header, for local servers.
 func NewTranscriber(baseURL, apiKey string, multipart bool) *OpenAI {
-	m := NewOpenAI(baseURL, apiKey)
+	m := NewOpenAI(baseURL, apiKey, "")
 	m.multipart = multipart
 	return m
 }

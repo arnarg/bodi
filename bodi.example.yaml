@@ -29,6 +29,7 @@ household:
 
 llm:
   base_url: https://openrouter.ai/api/v1
+  api: chat_completions # chat_completions | responses (OpenAI's Responses API); used by every chat model, not transcription
   model: "" # default chat model for profiles that don't set one
   notice_model: "" # words reminders etc. in the profile's voice; default: the profile's model
   # Voice messages → text, once, with a transcription model

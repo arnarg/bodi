@@ -70,6 +70,11 @@ type Member struct {
 
 type LLM struct {
 	BaseURL string `default:"https://openrouter.ai/api/v1" yaml:"base_url"`
+	// API is the endpoint the chat models are called on: chat_completions
+	// (POST /chat/completions) or responses (POST /responses, OpenAI's
+	// Responses API). It covers every model under llm and modules (notice,
+	// memory and meals models too), not transcription.
+	API string `default:"chat_completions" yaml:"api"`
 	// Model is the default chat model for profiles that don't set one
 	// (OpenRouter ids are "vendor/model").
 	Model string `yaml:"model"`
@@ -99,6 +104,12 @@ type Transcribe struct {
 	// multipart (a file upload: OpenAI, CrispASR, whisper.cpp, LocalAI, …).
 	Upload string `default:"json" yaml:"upload"`
 }
+
+// API values.
+const (
+	APIChatCompletions = "chat_completions"
+	APIResponses       = "responses"
+)
 
 // Upload values.
 const (
@@ -396,6 +407,11 @@ func (c *Config) validate() error {
 		}
 	}
 
+	switch c.LLM.API {
+	case APIChatCompletions, APIResponses:
+	default:
+		errs = append(errs, fmt.Errorf("llm.api %q: want chat_completions or responses", c.LLM.API))
+	}
 	switch c.LLM.Transcribe.Upload {
 	case UploadJSON, UploadMultipart:
 	default:

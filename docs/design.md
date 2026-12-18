@@ -396,7 +396,8 @@ The system prompt has three parts:
    the module's `Prompt`, then the `Guidance` of each allowed tool.
 
 The model API is OpenAI-compatible Chat Completions (OpenRouter by
-default). Tool names go on the wire as `module__tool`, because function
+default), or the Responses API with `llm.api: responses`, used
+statelessly (`store: false`, the whole conversation every call). Tool names go on the wire as `module__tool`, because function
 names can't contain dots.
 
 ---

@@ -143,6 +143,23 @@ func TestTranscribeUpload(t *testing.T) {
 	}
 }
 
+func TestLLMAPI(t *testing.T) {
+	cfg, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.API != APIChatCompletions {
+		t.Errorf("default api = %q, want chat_completions", cfg.LLM.API)
+	}
+	cfg, err = load(t, "llm:\n  api: responses\n")
+	if err != nil || cfg.LLM.API != APIResponses {
+		t.Errorf("api = %v, %v", cfg, err)
+	}
+	if _, err := load(t, "llm:\n  api: completions\n"); err == nil || !strings.Contains(err.Error(), "llm.api") {
+		t.Errorf("err = %v, want an api error", err)
+	}
+}
+
 func TestProfileRules(t *testing.T) {
 	cfg, err := load(t, `
 household:

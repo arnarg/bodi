@@ -114,6 +114,15 @@
 | Phrasing against a real model | ⏳ | Check it keeps the reminder's wording and times, and the chat's language |
 | A firing whose follow-ups were turned on after it went off never shows the hint | ⏳ | The next firing has it; acceptable? |
 
+## 2026-12-18: Responses API ✅
+
+| Item | Status | Notes |
+|---|---|---|
+| `llm.api: chat_completions \| responses` (default `chat_completions`) | ✅ | One switch for every chat model (profiles, notices, memory consolidation, meals classification); transcription keeps its own endpoint. `bodi check` shows the API and URL |
+| Responses used statelessly | ✅ | `store: false` and the whole conversation each call; assistant text and tool calls become separate `message`/`function_call` items, tool results `function_call_output`. Function tools sent with `strict: false`. An empty or `incomplete` answer is `ErrEmptyResponse` with the reason |
+| Reasoning items carried between tool steps | ⏳ | Not kept: `llm.Message` has nowhere to hold them, so reasoning models re-think each step. Would need `include: reasoning.encrypted_content` |
+| Tried against a real Responses endpoint (OpenAI, OpenRouter) | ⏳ | |
+
 ## Next
 
 1. **Go live on Signal.** Register the bot number, set the PIN, add the

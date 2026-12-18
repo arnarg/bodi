@@ -1,7 +1,7 @@
-// Package llm is the adapter to any OpenAI-compatible Chat Completions API
-// (OpenRouter by default), ported from meallm's System Two adapter. Run
-// code depends on the Model interface so it stays testable without
-// network access (see llm/fake).
+// Package llm is the adapter to any OpenAI-compatible API (OpenRouter by
+// default), over Chat Completions or the Responses API, ported from
+// meallm's System Two adapter. Run code depends on the Model interface so
+// it stays testable without network access (see llm/fake).
 package llm
 
 import (
@@ -87,22 +87,50 @@ type Model interface {
 // ErrEmptyResponse is returned when the backend returns no choices.
 var ErrEmptyResponse = errors.New("llm: empty response")
 
+// API is the endpoint Complete and CompleteJSON call.
+type API string
+
+const (
+	APIChatCompletions API = "chat_completions" // POST /chat/completions
+	APIResponses       API = "responses"        // POST /responses
+)
+
 // OpenAI implements Model with the official SDK and a configurable base URL.
 type OpenAI struct {
 	client    openai.Client
+	api       API
 	multipart bool // Transcribe uploads multipart instead of base64 JSON
 }
 
-// NewOpenAI returns a client for baseURL (e.g. https://openrouter.ai/api/v1).
-func NewOpenAI(baseURL, apiKey string) *OpenAI {
+// NewOpenAI returns a client for baseURL (e.g. https://openrouter.ai/api/v1)
+// that completes over api; empty means Chat Completions.
+func NewOpenAI(baseURL, apiKey string, api API) *OpenAI {
 	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
 	if baseURL != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
 	}
-	return &OpenAI{client: openai.NewClient(opts...)}
+	return &OpenAI{client: openai.NewClient(opts...), api: api}
 }
 
 func (m *OpenAI) Complete(ctx context.Context, model string, msgs []Message, tools []ToolSchema) (*Response, error) {
+	if m.api == APIResponses {
+		return m.completeResponses(ctx, model, msgs, tools)
+	}
+	return m.completeChat(ctx, model, msgs, tools)
+}
+
+func (m *OpenAI) CompleteJSON(ctx context.Context, model string, msgs []Message, schemaName string, schema json.RawMessage) (string, Usage, error) {
+	var params shared.FunctionParameters
+	if err := json.Unmarshal(schema, &params); err != nil {
+		return "", Usage{}, err
+	}
+	if m.api == APIResponses {
+		return m.completeJSONResponses(ctx, model, msgs, schemaName, params)
+	}
+	return m.completeJSONChat(ctx, model, msgs, schemaName, params)
+}
+
+func (m *OpenAI) completeChat(ctx context.Context, model string, msgs []Message, tools []ToolSchema) (*Response, error) {
 	params := openai.ChatCompletionNewParams{
 		Model:    shared.ChatModel(model),
 		Messages: toOpenAIMessages(msgs),
@@ -126,11 +154,7 @@ func (m *OpenAI) Complete(ctx context.Context, model string, msgs []Message, too
 	return out, nil
 }
 
-func (m *OpenAI) CompleteJSON(ctx context.Context, model string, msgs []Message, schemaName string, schema json.RawMessage) (string, Usage, error) {
-	var params shared.FunctionParameters
-	if err := json.Unmarshal(schema, &params); err != nil {
-		return "", Usage{}, err
-	}
+func (m *OpenAI) completeJSONChat(ctx context.Context, model string, msgs []Message, schemaName string, params shared.FunctionParameters) (string, Usage, error) {
 	resp, err := m.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Model:    shared.ChatModel(model),
 		Messages: toOpenAIMessages(msgs),

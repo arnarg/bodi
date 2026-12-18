@@ -31,7 +31,7 @@ func TestTranscribeSendsBase64JSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := NewOpenAI(srv.URL+"/api/v1", "key").Transcribe(context.Background(), "stt", Audio{Format: "aac", Data: []byte("aac")})
+	res, err := NewOpenAI(srv.URL+"/api/v1", "key", "").Transcribe(context.Background(), "stt", Audio{Format: "aac", Data: []byte("aac")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestTranscribeError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := NewOpenAI(srv.URL, "key").Transcribe(context.Background(), "chat", Audio{Format: "aac", Data: []byte("aac")})
+	_, err := NewOpenAI(srv.URL, "key", "").Transcribe(context.Background(), "chat", Audio{Format: "aac", Data: []byte("aac")})
 	if err == nil || !strings.Contains(err.Error(), "400 Bad Request: model does not support transcription") {
 		t.Fatalf("err = %v, want the provider's reason", err)
 	}

@@ -31,6 +31,7 @@ func (a *App) Check(ctx context.Context) []module.Check {
 		out = append(out, module.Check{Name: "llm", Skip: true, Info: config.LLMAPIKeyEnv + " is not set"})
 	} else {
 		// A live probe would cost money; only the configuration is checked.
+		add("llm", nil, a.Cfg.LLM.API+" at "+a.Cfg.LLM.BaseURL)
 		for _, p := range a.Router.Profiles() {
 			var err error
 			if p.Model == "" {
