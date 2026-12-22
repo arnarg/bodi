@@ -357,6 +357,7 @@ is unread.
 | `memory` | `memory.save` ✎, `memory.update` ✎, `memory.forget` ✎, `memory.list` | `memory.consolidate` | [modules/memory.md](modules/memory.md) |
 | `meals` | `meals.status`, `meals.search_recipes`, `meals.get_recipe`, `meals.set_diet` ✎ | `meals.sync` | [modules/meals.md](modules/meals.md), [spec](modules/meals-spec.md) |
 | `reminders` | `reminders.add` ✎, `reminders.list`, `reminders.update` ✎, `reminders.snooze` ✎, `reminders.done` ✎, `reminders.cancel` ✎ | `reminders.dispatch` | [modules/reminders.md](modules/reminders.md) |
+| `web` | `web.search`, `web.fetch` | – | [modules/web.md](modules/web.md) |
 
 ✎ = mutates state.
 

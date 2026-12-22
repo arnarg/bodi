@@ -2,6 +2,7 @@
 #   BODI_LLM_API_KEY     OpenRouter (or any OpenAI-compatible) API key
 #   (llm.transcribe.api_key_env names another key's variable, if set)
 #   BODI_NORISH_API_KEY  meals module: norish → Settings → User → API keys
+#   BODI_JINA_API_KEY    web module: required for search, optional for Jina Reader
 #
 # Any value may reference environment variables as ${NAME} or
 # ${NAME:-default} ($${ for a literal "${"), e.g. account: "${BOT_NUMBER}",
@@ -74,10 +75,18 @@ profiles:
   - name: assistant
     conversations: ["dm:*"]
     prompt_file: prompts/assistant.md
-    tools: ["memory.*", "people.*", "reminders.*", "meals.search_recipes", "meals.get_recipe"]
+    tools: ["memory.*", "people.*", "reminders.*", "meals.search_recipes", "meals.get_recipe", "web.*"]
 
 # A module is enabled when its section is present (empty is fine).
 modules:
+  web:
+    timeout: 45s # whole call, including direct HTTP → Jina fallback (5s..55s)
+    max_results: 5 # Jina returns at most five; search requires BODI_JINA_API_KEY
+    max_chars: 12000 # page content returned to the model; Reader works keyless
+    jina:
+      api_key_env: BODI_JINA_API_KEY
+      # reader_base_url: https://r.jina.ai # optional compatible-proxy overrides
+      # search_base_url: https://s.jina.ai
   memory:
     max_per_person: 200 # default
     max_household: 200 # default

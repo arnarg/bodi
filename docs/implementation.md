@@ -35,6 +35,7 @@ internal/
       mirror/                  sync norish → local mirror, drive labelling (from mealer)
       classify/                ingredient and meal-type labelling via strict JSON schema (from mealer)
       mealstore/ (+ queries/, migrations/)  mirror + label cache tables (goose_meals)
+    web/                       direct HTTP + Jina Reader fetch, Jina Search tools
 nix/module.nix                 NixOS module
 package.nix, flake.nix         gomod2nix build
 prompts/                       example profile prompts
@@ -184,8 +185,8 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
   errors).
 - **Secrets come from the environment:** `BODI_LLM_API_KEY` (and the
   variable `llm.transcribe.api_key_env` names, if set), and per
-  module e.g. `BODI_NORISH_API_KEY`. A missing secret disables a feature;
-  it doesn't fail startup. The exception is the transcription key with a
+  module e.g. `BODI_NORISH_API_KEY` and `BODI_JINA_API_KEY`. A missing secret disables only
+  the capability that requires it; it doesn't fail startup. The exception is the transcription key with a
   `llm.transcribe.base_url` of its own: it's sent without one. With no LLM key the bot answers `ping` and
   explains that it has no model.
 - **Environment substitution** (`config/env.go`): any scalar value may
@@ -257,6 +258,7 @@ See [`../bodi.example.yaml`](../bodi.example.yaml).
 | `bot` | Unrouted groups ignored and not logged; messages arriving mid-run batched into one run with history bounded by log id; `addressed` vs `auto` + `NO_REPLY`; house rules and module rules waking the bot (from, per-hour limit, strangers, addressed messages skip them), the "you weren't addressed" line, tool guidance only for allowed tools. |
 | `modules/rules` | Confirmation by the author's 👍 only, 👎 drops; pending rules never trigger; `from: me`; children, direct chats, unknown match fields, caps; the dry run refusing broad matchers (30-day window); `set_limit` and the per-hour limit; expiry; `confirm: false`. |
 | `rulematch` | Host normalization and subdomains, `www.` links, keyword folding and transcripts, attachment kinds, descriptions, the sliding-hour limiter. |
+| `modules/web` | Direct HTML/text extraction, JavaScript-shell and HTTP-error fallback to fake Jina Reader, Jina Search JSON/headers/limits, UTF-8 truncation, config validation, and private/special-purpose address rejection before direct or Jina requests. All tests use local fake servers. |
 | `modules/memory` | Moving notes over (ids kept, tables dropped); who sees which memory in direct chats, the group a memory came from and other groups; hidden ids look missing; children and household memories; caps; consolidation with a fake model: the prompt, operations outside the chat's scope dropped, explicit memories never deleted, duplicates dropped, no call without new messages from people, cursor unmoved on failure, profiles without memory skipped, a backlog spread over nights. |
 | `agent` | Glob selection, typo detection, name validation, allowlist enforcement, panic and bad-argument handling, the last step without tools, UTF-8-safe truncation. |
 | Others | `config` (validation, prompt files, profile rules), `profile` (routing precedence), `sched` (daily times across days, panics recorded, intervals), `store` (seeding, settings seeded once, history bounds), `reminders`, `meals` (safety verdict), plus mealer's tests for norish, mirror, classify and mealstore. |

@@ -9,7 +9,7 @@ Icelandic *boði*: messenger.
 
 - **Profiles** bind conversations (`group:<id>`, `dm:<name>`, `dm:*`) to a
   prompt, a model, a reply policy and a tool allowlist.
-- **Modules** (`people`, `memory`, `meals`, `reminders`) contribute tools, jobs and
+- **Modules** (`people`, `memory`, `meals`, `reminders`, `web`) contribute tools, jobs and
   prompt context, and own their tables.
 - **signal-cli** runs as a supervised child process over stdio JSON-RPC,
   so nothing listens on a port.
@@ -25,6 +25,7 @@ nix develop                        # go, gomod2nix, signal-cli
 cp bodi.example.yaml bodi.yaml
 export BODI_LLM_API_KEY=…          # OpenRouter key; set llm.model in bodi.yaml
 export BODI_NORISH_API_KEY=…       # optional: meals module's norish sync
+export BODI_JINA_API_KEY=…         # optional: web.search; web.fetch also works keyless
 
 go run ./cmd/bodi tools            # profiles, routing, allowed tools
 go run ./cmd/bodi check            # LLM config, modules, norish, signal-cli

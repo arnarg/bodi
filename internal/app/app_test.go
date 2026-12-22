@@ -201,6 +201,41 @@ func TestUnknownToolPatternFailsStartup(t *testing.T) {
 	}
 }
 
+func TestWebModuleWired(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bodi.yaml")
+	body := fmt.Sprintf(testConfig, dir)
+	body = strings.Replace(body, `"memory.*", "people.whoami"`, `"memory.*", "people.whoami", "web.*"`, 1)
+	body = strings.Replace(body, "  memory:\n", "  memory:\n  web:\n", 1)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BODI_JINA_API_KEY", "")
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(context.Background(), cfg, Options{LLM: script()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	profiles := a.Router.UsingModule("web")
+	if len(profiles) != 1 || profiles[0].Name != "assistant" || !profiles[0].Tools.Has("web.search") || !profiles[0].Tools.Has("web.fetch") {
+		t.Fatalf("web profiles = %+v", profiles)
+	}
+	var searchCheck *module.Check
+	for _, check := range a.Check(context.Background()) {
+		if check.Name == "web search" {
+			c := check
+			searchCheck = &c
+		}
+	}
+	if searchCheck == nil || !searchCheck.Skip {
+		t.Errorf("web search check = %+v, want skipped without an API key", searchCheck)
+	}
+}
+
 func dedup(in []string) []string {
 	seen := map[string]bool{}
 	var out []string

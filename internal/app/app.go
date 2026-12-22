@@ -30,6 +30,7 @@ import (
 	"github.com/arnarg/bodi/internal/modules/people"
 	"github.com/arnarg/bodi/internal/modules/reminders"
 	"github.com/arnarg/bodi/internal/modules/rules"
+	"github.com/arnarg/bodi/internal/modules/web"
 	"github.com/arnarg/bodi/internal/profile"
 	"github.com/arnarg/bodi/internal/sched"
 	"github.com/arnarg/bodi/internal/store"
@@ -43,6 +44,7 @@ var Factories = map[string]module.Factory{
 	"meals":     meals.New,
 	"reminders": reminders.New,
 	"rules":     rules.New,
+	"web":       web.New,
 }
 
 // alwaysOn modules need no config section.
